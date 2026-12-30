@@ -1,3 +1,4 @@
+import { bestPredictors } from "./predictions.js";
 import type { AwardsPayload, PairScore, Room } from "./types.js";
 
 function normalizedPlacementDistance(a: number, b: number, tierCount: number) {
@@ -161,6 +162,7 @@ export function computeAwards(room: Room): AwardsPayload {
   const agreeable = [...controversyCandidates].sort(agreeableSorter)[0] ?? null;
 
   return {
+    bestPredictors: bestPredictors(room),
     mostLikedTierList: likedCandidates.sort(byStarsThenTitle)[0] ?? null,
     mostControversialTierList: mostControversialTierList
       ? {

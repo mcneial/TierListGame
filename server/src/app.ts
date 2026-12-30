@@ -11,6 +11,7 @@ import { InMemoryGameStore, isHttpError, type GameStore } from "./game/store.js"
 import {
   answerSchema,
   reviewAnswerSchema,
+  predictionSchema,
   createRoomSchema,
   hostAuthorizationSchema,
   joinRoomSchema,
@@ -84,8 +85,8 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
         return;
       }
 
-      const { username, maxPlayers } = createRoomSchema.parse(request.body);
-      const result = store.createRoom(username, maxPlayers);
+      const { username, maxPlayers, predictionsPerList } = createRoomSchema.parse(request.body);
+      const result = store.createRoom(username, maxPlayers, predictionsPerList);
       notifyRoomUpdated(result.room.code, "room:created");
       response.status(201).json({
         roomCode: result.room.code,
@@ -180,6 +181,17 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
       const payload = answerSchema.parse(request.body);
       const room = store.savePeerAnswer(request.params.code, getPlayerToken(request), request.params.authorId, payload, true);
       notifyRoomUpdated(room.code, "peer:submitted");
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/rooms/:code/predictions", (request, response, next) => {
+    try {
+      const { promptId, tier } = predictionSchema.parse(request.body);
+      const room = store.submitPrediction(request.params.code, getPlayerToken(request), promptId, tier);
+      notifyRoomUpdated(room.code, "prediction:submitted");
       response.json({ ok: true });
     } catch (error) {
       next(error);

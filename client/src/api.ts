@@ -41,10 +41,10 @@ export async function authorizeHost(password: string) {
   });
 }
 
-export async function createRoom(username: string, maxPlayers: number) {
+export async function createRoom(username: string, maxPlayers: number, predictionsPerList = 1) {
   return request<StoredSession>("/api/rooms", {
     method: "POST",
-    body: JSON.stringify({ username, maxPlayers })
+    body: JSON.stringify({ username, maxPlayers, predictionsPerList })
   });
 }
 
@@ -109,6 +109,14 @@ export async function submitPeerAnswer(
   return request<{ ok: true }>(
     `/api/rooms/${session.roomCode}/peer-answers/${authorId}/submit`,
     { method: "POST", body: JSON.stringify(payload) },
+    session.playerToken
+  );
+}
+
+export async function submitPrediction(session: StoredSession, promptId: string, tier: number) {
+  return request<{ ok: true }>(
+    `/api/rooms/${session.roomCode}/predictions`,
+    { method: "POST", body: JSON.stringify({ promptId, tier }) },
     session.playerToken
   );
 }

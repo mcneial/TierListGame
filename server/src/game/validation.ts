@@ -23,7 +23,13 @@ export const hostAuthorizationSchema = z.object({
   password: z.string().min(1, "Password is required.")
 });
 
+export const predictionSchema = z.object({
+  promptId: z.string().uuid(),
+  tier: z.number().int().nonnegative()
+});
+
 export const createRoomSchema = z.object({
+  predictionsPerList: z.number().int().min(0).max(5).default(1),
   username: trimmedString(MAX_USERNAME_LENGTH, "Username"),
   maxPlayers: z
     .number()

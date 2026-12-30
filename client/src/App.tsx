@@ -12,12 +12,14 @@ import {
   savePeerAnswer,
   saveReviewAnswer,
   startGame,
+  submitPrediction,
   submitOwnDraft,
   submitPeerAnswer
 } from "./api";
 import { createDefaultDraft, ensurePlacementLength, normalizeDraft, serializeDraftForAutosave } from "./draftUtils";
 import { clearStoredSession, loadStoredSession, saveStoredSession } from "./storage";
 import type {
+  PredictionPrompt,
   AnswerView,
   AuthoringDraft,
   SessionResponse,
@@ -29,16 +31,6 @@ type LandingMode = "landing" | "hostPassword" | "hostSetup" | "join";
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
-}
-
-function getLandingPath(mode: LandingMode) {
-  if (mode === "hostPassword" || mode === "hostSetup") {
-    return "host";
-  }
-  if (mode === "join") {
-    return "join";
-  }
-  return null;
 }
 
 function scorePercent(score: number) {
@@ -53,6 +45,8 @@ function formatPhaseLabel(phase: SessionResponse["room"]["phase"]) {
       return "Authoring";
     case "peerAnswering":
       return "Peer Answering";
+    case "predictions":
+      return "Predictions";
     case "review":
       return "Review";
     case "awards":
@@ -103,12 +97,6 @@ function moveOption(placements: Array<number | null>, optionIndex: number, tierI
   const next = [...placements];
   next[optionIndex] = tierIndex;
   return next;
-}
-
-function shortOptionLabel(option: string, index: number) {
-  const trimmed = option.trim();
-  const body = trimmed.length > 18 ? `${trimmed.slice(0, 18)}...` : trimmed;
-  return `${index + 1}. ${body || "Untitled"}`;
 }
 
 function StarList({
@@ -166,6 +154,10 @@ function TierBoardEditor({
     }
   }, [options.length, selectedOptionIndex]);
 
+  useEffect(() => {
+    setSelectedOptionIndex(null);
+  }, [title, readOnly]);
+
   const selectedText = selectedOptionIndex !== null ? options[selectedOptionIndex] ?? "" : "";
 
   const assignOption = (tierIndex: number | null) => {
@@ -173,6 +165,7 @@ function TierBoardEditor({
       return;
     }
     onChange(moveOption(safePlacements, selectedOptionIndex, tierIndex));
+    setSelectedOptionIndex(null);
   };
 
   return (
@@ -180,88 +173,91 @@ function TierBoardEditor({
       <div className="panel-header">
         <div>
           <p className="eyebrow">{eyebrowLabel ?? (selectedPlayerName ? `${selectedPlayerName}'s answer` : "Tier board")}</p>
-          <h3>{title}</h3>
+          {!selectedPlayerName && <h3>{title}</h3>}
         </div>
-        {!readOnly && <p className="hint">Tap an option chip, then tap a tier row or the quick buttons below.</p>}
+        {!readOnly && <p className="hint">Pick an option below, then tap its tier.</p>}
       </div>
 
       <div className="tier-board">
         {tiers.map((tier, tierIndex) => (
-          <button
-            key={`${tier}-${tierIndex}`}
-            type="button"
-            className="tier-row"
-            onClick={() => assignOption(tierIndex)}
-            disabled={readOnly || selectedOptionIndex === null}
-          >
-            <span className="tier-label">{tier}</span>
-            <span className="tier-options">
-              {options.map((option, optionIndex) =>
-                safePlacements[optionIndex] === tierIndex ? (
-                  <span
-                    key={`${tier}-${optionIndex}`}
+          <div key={tierIndex} className="tier-row">
+            <button
+              type="button"
+              className="tier-label"
+              disabled={readOnly || selectedOptionIndex === null}
+              onClick={() => assignOption(tierIndex)}
+            >
+              {tier}
+            </button>
+            <div className="tier-options">
+              {options.map((option, optionIndex) => {
+                if (safePlacements[optionIndex] !== tierIndex) {
+                  return null;
+                }
+                const label = `${optionIndex + 1}. ${option.trim() || "Untitled"}`;
+                return readOnly ? (
+                  <span className="option-chip" key={optionIndex}>{label}</span>
+                ) : (
+                  <button
+                    key={optionIndex}
+                    type="button"
                     className={`option-chip ${selectedOptionIndex === optionIndex ? "selected" : ""}`}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      setSelectedOptionIndex(optionIndex);
-                    }}
+                    onClick={() => setSelectedOptionIndex(optionIndex)}
                   >
-                    {shortOptionLabel(option, optionIndex)}
-                  </span>
-                ) : null
-              )}
-            </span>
-          </button>
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         ))}
       </div>
 
-      <div className="option-bank">
-        <div className="option-bank-header">
-          <h4>Unassigned / all options</h4>
-          <button
-            type="button"
-            className="ghost-button"
-            disabled={readOnly || selectedOptionIndex === null}
-            onClick={() => assignOption(null)}
-          >
-            Move to unassigned
-          </button>
-        </div>
-        <div className="option-grid">
-          {options.map((option, optionIndex) => (
+      {!readOnly && (
+        <div className="option-bank">
+          <div className="option-bank-header">
+            <h4>All options</h4>
             <button
               type="button"
-              key={`option-${optionIndex}`}
-              className={`option-card ${selectedOptionIndex === optionIndex ? "selected" : ""}`}
-              onClick={() => setSelectedOptionIndex(optionIndex)}
+              className="ghost-button"
+              disabled={readOnly || selectedOptionIndex === null}
+              onClick={() => assignOption(null)}
             >
-              <span className="option-index">{optionIndex + 1}</span>
-              <span className="option-text">{option.trim() || "Untitled option"}</span>
-              <span className="option-tier">
-                {safePlacements[optionIndex] === null ? "Unassigned" : `In ${tiers[safePlacements[optionIndex]!]}`}
-              </span>
+              Unassign
             </button>
-          ))}
-        </div>
-      </div>
-
-      {selectedOptionIndex !== null && (
-        <div className="assignment-sheet">
-          <div>
-            <p className="eyebrow">Selected option</p>
-            <h4>{shortOptionLabel(selectedText, selectedOptionIndex)}</h4>
-            <p>{selectedText.trim() || "This option does not have text yet."}</p>
           </div>
-          {!readOnly && (
-            <div className="assignment-actions">
-              {tiers.map((tier, tierIndex) => (
-                <button key={tier} type="button" className="tier-assign-button" onClick={() => assignOption(tierIndex)}>
-                  {tier}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="option-grid">
+            {options.map((option, optionIndex) => (
+              <button
+                type="button"
+                key={`option-${optionIndex}`}
+                className={`option-card ${selectedOptionIndex === optionIndex ? "selected" : ""}`}
+                onClick={() => setSelectedOptionIndex(optionIndex)}
+              >
+                <span className="option-index">{optionIndex + 1}</span>
+                <span className="option-text">{option.trim() || "Untitled option"}</span>
+                <span className="option-tier">
+                  {safePlacements[optionIndex] === null ? "Unassigned" : `In ${tiers[safePlacements[optionIndex]!]}`}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!readOnly && selectedOptionIndex !== null && (
+        <div className="assignment-sheet">
+          <div className="selection-heading">
+            <strong>{selectedText.trim() || `Option ${selectedOptionIndex + 1}`}</strong>
+            <button type="button" className="ghost-button" onClick={() => setSelectedOptionIndex(null)}>Close</button>
+          </div>
+          <div className="assignment-actions">
+            {tiers.map((tier, tierIndex) => (
+              <button key={tierIndex} type="button" className="tier-assign-button" onClick={() => assignOption(tierIndex)}>
+                {tier}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </section>
@@ -278,6 +274,7 @@ function AppContent() {
   const [hostPassword, setHostPassword] = useState("");
   const [hostUsername, setHostUsername] = useState("");
   const [hostPlayerCount, setHostPlayerCount] = useState(6);
+  const [predictionsPerList, setPredictionsPerList] = useState(1);
   const [joinRoomCode, setJoinRoomCode] = useState("");
   const [joinUsername, setJoinUsername] = useState("");
   const [authoringDraft, setAuthoringDraft] = useState<AuthoringDraft>(createDefaultDraft());
@@ -496,7 +493,7 @@ function AppContent() {
     setActionBusy(true);
     setError(null);
     try {
-      const nextSession = await createRoom(hostUsername, hostPlayerCount);
+      const nextSession = await createRoom(hostUsername, hostPlayerCount, predictionsPerList);
       await persistNewSession(nextSession);
     } catch (caughtError) {
       setError(caughtError instanceof ApiError ? caughtError.message : "Could not create room.");
@@ -556,7 +553,10 @@ function AppContent() {
       ? sessionData.view.answerOptions.find((answer) => answer.playerId === reviewPlayerId) ?? sessionData.view.answerOptions[0]
       : null;
   const currentPeerList = sessionData?.view.kind === "peerAnswering" ? sessionData.view.currentList : null;
-  const activeLandingPath = getLandingPath(mode);
+
+  useEffect(() => {
+    document.documentElement.scrollTop = 0;
+  }, [sessionData?.room.phase, currentPeerList?.authorId, reviewId]);
 
   if (loading) {
     return <div className="shell loading-shell">Reconnecting to your room...</div>;
@@ -574,151 +574,138 @@ function AppContent() {
 
   if (!session || !sessionData) {
     return (
-      <main className="shell landing-shell">
+      <main className={`shell landing-shell ${mode === "landing" ? "landing-home" : "landing-form"}`}>
         <section className="hero-card landing-hero">
           <div className="hero-copy-column">
             <div className="hero-badges">
               <span className="hero-badge">Realtime party game</span>
-              <span className="hero-badge muted">2-16 players</span>
+              <span className="hero-badge muted">2–16 players</span>
             </div>
-            <p className="eyebrow">These tier lists aren't gonna create themselves.</p>
-            <h1>The Tier List Game, now on mobile.</h1>
-            <p className="hero-copy">Create a room, invite your friends, build your lists, and argue about the results live.</p>
-            <div className="hero-actions">
-              <button
-                type="button"
-                className={activeLandingPath === "join" ? "secondary-button" : "primary-button"}
-                onClick={() => setMode("hostPassword")}
-              >
-                Host Game
-              </button>
-              <button
-                type="button"
-                className={activeLandingPath === "join" ? "primary-button" : "secondary-button"}
-                onClick={() => setMode("join")}
-              >
-                Join Game
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <section className="flow-card landing-flow-card">
-          <div className="flow-card-header">
-            <div>
-              <h2>
-                {mode === "landing" && "Choose what you want to do"}
-                {mode === "hostPassword" && "Enter host password"}
-                {mode === "hostSetup" && "Set up your room"}
-                {mode === "join" && "Join a room"}
-              </h2>
-            </div>
-          </div>
-
-          {mode === "landing" && (
-            <div className="stack">
-              <div className="route-grid">
-                <button type="button" className="route-card route-card-primary" onClick={() => setMode("hostPassword")}>
-                  <span className="route-icon">+</span>
-                  <strong>Host a room</strong>
-                  <p>Create the lobby and share the code.</p>
+            <h1>The Tier List Game</h1>
+            <p className="hero-copy">Build your list, guess your friends’ rankings, and compare the results live.</p>
+            {mode === "landing" && (
+              <div className="hero-actions">
+                <button type="button" className="primary-button" onClick={() => setMode("hostPassword")}>
+                  Host Game
                 </button>
-                <button type="button" className="route-card" onClick={() => setMode("join")}>
-                  <span className="route-icon">#</span>
-                  <strong>Join a room</strong>
-                  <p>Enter a code and jump in.</p>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {mode === "hostPassword" && (
-            <div className="stack">
-              <label className="field">
-                <span>Password</span>
-                <input
-                  type="password"
-                  value={hostPassword}
-                  onChange={(event) => setHostPassword(event.target.value)}
-                  placeholder="Enter host password"
-                />
-              </label>
-              <div className="row-actions">
-                <button type="button" className="ghost-button" onClick={() => setMode("landing")}>
-                  Back
-                </button>
-                <button type="button" className="primary-button" onClick={handleHostAuthorization} disabled={actionBusy}>
-                  Continue
-                </button>
-              </div>
-            </div>
-          )}
-
-          {mode === "hostSetup" && (
-            <div className="stack">
-              <label className="field">
-                <span>Host username</span>
-                <input
-                  value={hostUsername}
-                  onChange={(event) => setHostUsername(event.target.value)}
-                  maxLength={20}
-                  placeholder="Your display name"
-                />
-              </label>
-              <label className="field">
-                <span>Maximum players</span>
-                <input
-                  type="number"
-                  min={2}
-                  max={16}
-                  value={hostPlayerCount}
-                  onChange={(event) => setHostPlayerCount(clamp(Number(event.target.value) || 2, 2, 16))}
-                />
-              </label>
-              <div className="row-actions">
-                <button type="button" className="ghost-button" onClick={() => setMode("hostPassword")}>
-                  Back
-                </button>
-                <button type="button" className="primary-button" onClick={handleCreateRoom} disabled={actionBusy}>
-                  Create Room
-                </button>
-              </div>
-            </div>
-          )}
-
-          {mode === "join" && (
-            <div className="stack">
-              <label className="field">
-                <span>Room code</span>
-                <input
-                  value={joinRoomCode}
-                  onChange={(event) => setJoinRoomCode(event.target.value.toUpperCase().slice(0, 4))}
-                  maxLength={4}
-                  placeholder="ABCD"
-                />
-              </label>
-              <label className="field">
-                <span>Username</span>
-                <input
-                  value={joinUsername}
-                  onChange={(event) => setJoinUsername(event.target.value)}
-                  maxLength={20}
-                  placeholder="Your display name"
-                />
-              </label>
-              <div className="row-actions">
-                <button type="button" className="ghost-button" onClick={() => setMode("landing")}>
-                  Back
-                </button>
-                <button type="button" className="primary-button" onClick={handleJoinRoom} disabled={actionBusy}>
+                <button type="button" className="secondary-button" onClick={() => setMode("join")}>
                   Join Game
                 </button>
               </div>
-            </div>
-          )}
-
-          {error && <p className="error-banner">{error}</p>}
+            )}
+          </div>
         </section>
+
+        {mode !== "landing" && (
+          <section className="flow-card landing-flow-card">
+            <div className="flow-card-header">
+              <div>
+                <h2>
+                  {mode === "hostPassword" && "Enter host password"}
+                  {mode === "hostSetup" && "Set up your room"}
+                  {mode === "join" && "Join a room"}
+                </h2>
+              </div>
+            </div>
+
+            {mode === "hostPassword" && (
+              <div className="stack">
+                <label className="field">
+                  <span>Password</span>
+                  <input
+                    type="password"
+                    value={hostPassword}
+                    onChange={(event) => setHostPassword(event.target.value)}
+                    placeholder="Enter host password"
+                  />
+                </label>
+                <div className="row-actions">
+                  <button type="button" className="ghost-button" onClick={() => setMode("landing")}>
+                    Back
+                  </button>
+                  <button type="button" className="primary-button" onClick={handleHostAuthorization} disabled={actionBusy}>
+                    Continue
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === "hostSetup" && (
+              <div className="stack">
+                <label className="field">
+                  <span>Host username</span>
+                  <input
+                    value={hostUsername}
+                    onChange={(event) => setHostUsername(event.target.value)}
+                    maxLength={20}
+                    placeholder="Your display name"
+                  />
+                </label>
+                <label className="field">
+                  <span>Maximum players</span>
+                  <input
+                    type="number"
+                    min={2}
+                    max={16}
+                    value={hostPlayerCount}
+                    onChange={(event) => setHostPlayerCount(clamp(Number(event.target.value) || 2, 2, 16))}
+                  />
+                </label>
+                <label className="field">
+                  <span>Guesses per other player’s list</span>
+                  <select value={predictionsPerList} onChange={(event) => setPredictionsPerList(Number(event.target.value))}>
+                    <option value={0}>Off</option>
+                    {[1, 2, 3, 4, 5].map(count => (
+                      <option key={count} value={count}>{count} {count === 1 ? "guess" : "guesses"} per list</option>
+                    ))}
+                  </select>
+                  <small>Each guess covers one item. Short lists may reduce the count for everyone.</small>
+                </label>
+                <div className="row-actions">
+                  <button type="button" className="ghost-button" onClick={() => setMode("hostPassword")}>
+                    Back
+                  </button>
+                  <button type="button" className="primary-button" onClick={handleCreateRoom} disabled={actionBusy}>
+                    Create Room
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === "join" && (
+              <div className="stack">
+                <label className="field">
+                  <span>Room code</span>
+                  <input
+                    value={joinRoomCode}
+                    onChange={(event) => setJoinRoomCode(event.target.value.toUpperCase().slice(0, 4))}
+                    maxLength={4}
+                    placeholder="ABCD"
+                  />
+                </label>
+                <label className="field">
+                  <span>Username</span>
+                  <input
+                    value={joinUsername}
+                    onChange={(event) => setJoinUsername(event.target.value)}
+                    maxLength={20}
+                    placeholder="Your display name"
+                  />
+                </label>
+                <div className="row-actions">
+                  <button type="button" className="ghost-button" onClick={() => setMode("landing")}>
+                    Back
+                  </button>
+                  <button type="button" className="primary-button" onClick={handleJoinRoom} disabled={actionBusy}>
+                    Join Game
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {error && <p className="error-banner">{error}</p>}
+          </section>
+        )}
       </main>
     );
   }
@@ -727,58 +714,33 @@ function AppContent() {
     <main className="shell room-shell">
       <header className="topbar room-topbar">
         <div className="room-title-block">
-          <p className="eyebrow">Room {sessionData.room.code}</p>
           <h1>Tier List Game</h1>
         </div>
         <div className="topbar-actions room-topbar-actions">
           <div className="room-status-pills">
             <span className="pill">{formatPhaseLabel(sessionData.room.phase)}</span>
-            <span className="pill room-code-pill">Room Code: {sessionData.room.code}</span>
+            {sessionData.view.kind !== "lobby" && <span className="pill room-code-pill">Room {sessionData.room.code}</span>}
           </div>
           <button type="button" className="ghost-button" onClick={signOut}>
-            Leave session
+            Leave room
           </button>
         </div>
       </header>
 
-      <section className="player-strip panel">
-        <div className="panel-header">
-          <div>
-            <p className="eyebrow">Players</p>
-            <h3>
-              {sessionData.players.length} / {sessionData.room.maxPlayers} connected
-            </h3>
-          </div>
-          {!sessionData.room.hostConnected && <span className="warning-badge">Host is disconnected. Progress is paused.</span>}
-        </div>
-        <div className="player-grid">
-          {sessionData.players.map((player) => (
-            <article key={player.id} className="player-card">
-              <div className="player-card-header">
-                <strong>{player.username}</strong>
-                {player.isHost && <span className="pill accent">Host</span>}
-              </div>
-              <div className="player-card-stats">
-                <p>{player.connected ? "Connected" : "Disconnected"}</p>
-                <p>Own list: {player.selfSubmitted ? "Submitted" : "Not submitted"}</p>
-                <p>
-                  Peer answers: {player.peerSubmittedCount}/{player.peerTotalCount}
-                </p>
-              </div>
-            </article>
-          ))}
-        </div>
-      </section>
-
+      {!sessionData.room.hostConnected && <span className="warning-badge">Host is disconnected. Progress is paused.</span>}
       {sessionData.view.kind === "lobby" && (
         <section className="panel lobby-panel">
           <div className="panel-header">
-            <div>
-              <p className="eyebrow">Lobby</p>
-              <h2>Wait for your players, then launch the round.</h2>
-            </div>
-            <p className="hint">Share code {sessionData.room.code} with your friends.</p>
+            <h2>Share the room code</h2>
+            <strong className="lobby-code">{sessionData.room.code}</strong>
           </div>
+          <p className="hint">
+            {sessionData.room.predictionsPerList === 0
+              ? "Predictions are off for this room."
+              : sessionData.players.length === 1
+                ? `Predictions are on. Each player gets up to ${sessionData.room.predictionsPerList} per other player's list.`
+                : `Everyone gets up to ${sessionData.room.predictionsPerList * (sessionData.players.length - 1)} guesses across the other players’ lists.`}
+          </p>
           {sessionData.room.canStart ? (
             <button
               type="button"
@@ -789,19 +751,41 @@ function AppContent() {
               Start Game
             </button>
           ) : (
-            <p>At least two players are needed before the host can start.</p>
+            <p>{sessionData.players.length < 2 ? "Invite one more player to start." : "Waiting for the host to start."}</p>
           )}
         </section>
       )}
+
+      <details className="panel roster" key={sessionData.room.phase} open={sessionData.view.kind === "lobby"}>
+        <summary>
+          Players · {sessionData.players.filter(player => player.connected).length} online
+          {sessionData.view.kind === "lobby" && ` · ${sessionData.room.maxPlayers} seats`}
+        </summary>
+        <div className="player-grid">
+          {sessionData.players.map((player) => (
+            <article key={player.id} className="player-card">
+              <div className="player-card-header">
+                <span className={player.connected ? "presence online" : "presence"} aria-label={player.connected ? "Online" : "Offline"} />
+                <strong>{player.username}</strong>
+                {player.isHost && <span className="pill accent">Host</span>}
+              </div>
+              {!player.connected && <p>Offline</p>}
+              {sessionData.view.kind !== "lobby" && (
+                <div className="player-card-stats">
+                  <p>Own list: {player.selfSubmitted ? "Submitted" : "Not submitted"}</p>
+                  <p>Peer answers: {player.peerSubmittedCount}/{player.peerTotalCount}</p>
+                </div>
+              )}
+            </article>
+          ))}
+        </div>
+      </details>
 
       {sessionData.view.kind === "authoring" && (
         <section className="content-grid">
           <section className="panel">
             <div className="panel-header">
-              <div>
-                <p className="eyebrow">Create your list</p>
-                <h2>Write the title, customize tiers, and add the options everyone will rank.</h2>
-              </div>
+              <h2>Build your tier list</h2>
               <p className="hint">
                 {sessionData.view.readyCount}/{sessionData.view.totalCount} players have submitted.
               </p>
@@ -844,6 +828,7 @@ function AppContent() {
                     {authoringDraft.tiers.map((tier, index) => (
                       <div className="inline-editor" key={`tier-${index}`}>
                         <input
+                          aria-label={`Tier ${index + 1}`}
                           value={tier}
                           maxLength={64}
                           onChange={(event) =>
@@ -903,6 +888,7 @@ function AppContent() {
                     {authoringDraft.options.map((option, index) => (
                       <div className="inline-editor" key={`option-${index}`}>
                         <textarea
+                          aria-label={`Option ${index + 1}`}
                           value={option}
                           maxLength={120}
                           rows={2}
@@ -964,12 +950,9 @@ function AppContent() {
           <section className="panel">
             <div className="panel-header">
               <div>
-                <p className="eyebrow">Peer answering</p>
-                <h2>
-                  {sessionData.view.completedCount}/{sessionData.view.totalCount} lists finished
-                </h2>
+                <p className="eyebrow">Rank your friends’ lists</p>
+                <h2>{sessionData.view.completedCount} of {sessionData.view.totalCount} lists ranked</h2>
               </div>
-              <p className="hint">Every other player's list gets its own score and star rating.</p>
             </div>
 
             {sessionData.view.waiting || !sessionData.view.currentList || !sessionData.view.answer ? (
@@ -1012,17 +995,37 @@ function AppContent() {
         </section>
       )}
 
+      {sessionData.view.kind === "predictions" && (
+        <section className="panel prediction-panel">
+          <div className="panel-header">
+            <p className="eyebrow">Your guess</p>
+            <span className="pill" aria-live="polite">{sessionData.view.completed} / {sessionData.view.total} answered</span>
+          </div>
+          {sessionData.view.prompt ? (
+            <PredictionQuestion
+              key={sessionData.view.prompt.id}
+              prompt={sessionData.view.prompt}
+              busy={actionBusy}
+              onPick={(id, tier) => runRoomAction(() => submitPrediction(session, id, tier), "prediction:submitted")}
+            />
+          ) : (
+            <div className="stack">
+              <h2>Your guesses are in.</h2>
+              <p>{sessionData.view.ready} of {sessionData.players.length} players finished. Review starts when everyone is ready.</p>
+            </div>
+          )}
+        </section>
+      )}
+
       {sessionData.view.kind === "review" && (
         <section className="content-grid">
           <section className="panel">
             <div className="panel-header">
               <div>
-                <p className="eyebrow">Review and debate</p>
-                <h2>
-                  Reviewing {sessionData.view.reviewIndex + 1} of {sessionData.view.totalReviews}: {sessionData.view.currentList.title}
-                </h2>
+                <p className="eyebrow">Review {sessionData.view.reviewIndex + 1} of {sessionData.view.totalReviews}</p>
+                <h2>{sessionData.view.currentList.title}</h2>
               </div>
-              <p className="hint">Everyone can revise their own answer until the host moves on.</p>
+              <p className="hint">You can edit your answer until the host moves on.</p>
             </div>
 
             <div className="stack">
@@ -1086,7 +1089,7 @@ function AppContent() {
 
       {sessionData.view.kind === "awards" && (
         <section className="content-grid">
-          <section className="panel">
+          <section className="panel results-panel">
             <div className="panel-header">
               <div>
                 <p className="eyebrow">Awards</p>
@@ -1096,6 +1099,17 @@ function AppContent() {
             </div>
 
             <div className="award-grid">
+              {sessionData.view.awards.bestPredictors.length > 0 && (
+                <article className="award-card">
+                  <h3>Best Predictor</h3>
+                  <p>{sessionData.view.awards.bestPredictors.map(winner => winner.username).join(" & ")}</p>
+                  <strong className="winner-score">{sessionData.view.awards.bestPredictors[0].score.toFixed(1)} / 100</strong>
+                  <details className="tie-rules">
+                    <summary>How ties work</summary>
+                    <p>The player with more exact guesses wins. If still tied, the higher minimum score wins. Players who still tie share the award.</p>
+                  </details>
+                </article>
+              )}
               <article className="award-card">
                 <h3>Most Liked Tier List</h3>
                 {sessionData.view.awards.mostLikedTierList ? (
@@ -1174,8 +1188,61 @@ function AppContent() {
         </section>
       )}
 
+      {sessionData.view.kind === "awards" && sessionData.view.predictionScore && (
+        <section className="panel prediction-panel recap-panel">
+          <div className="panel-header">
+            <div>
+              <p className="eyebrow">Prediction recap</p>
+              <h2>Your guesses vs. submitted answers</h2>
+            </div>
+            <span className="pill">{sessionData.view.predictionScore.score.toFixed(1)} / 100 · {sessionData.view.predictionScore.exact} exact</span>
+          </div>
+          <p className="hint">Guesses use the answers submitted before review. Exact matches earn 100 points. Each tier off costs an equal share of those points.</p>
+          <div className="prediction-results">
+            {sessionData.view.predictions.map((result, index) => (
+              <article className="award-card" key={index}>
+                <p className="eyebrow">{result.author} · {result.title}</p>
+                <h3>{result.item}</h3>
+                <div className="guess-comparison">
+                  <p>Your guess <strong>{result.guess}</strong></p>
+                  <p>{result.target} picked <strong>{result.actual}</strong></p>
+                </div>
+                <p>{result.distance === 0 ? "Exact match" : `${result.distance} ${result.distance === 1 ? "tier" : "tiers"} off`} · {result.score.toFixed(1)} points</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
       {error && <p className="error-banner fixed-error">{error}</p>}
     </main>
+  );
+}
+
+function PredictionQuestion({ prompt, busy, onPick }: {
+  prompt: PredictionPrompt;
+  busy: boolean;
+  onPick: (id: string, tier: number) => void;
+}) {
+  return (
+    <div className="stack">
+      <p className="hint">{prompt.author}’s list · {prompt.title}</p>
+      <h2 aria-live="polite">Where did {prompt.target} rank <span className="guess-item">“{prompt.item}”</span>?</h2>
+      <div className="prediction-tiers">
+        {prompt.tiers.map((tier, index) => (
+          <button
+            type="button"
+            className="tier-assign-button"
+            key={tier}
+            disabled={busy}
+            onClick={() => onPick(prompt.id, index)}
+          >
+            {tier}
+          </button>
+        ))}
+      </div>
+      <p className="hint">Tap once to submit. Closer guesses earn more points.</p>
+    </div>
   );
 }
 

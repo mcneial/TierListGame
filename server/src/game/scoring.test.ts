@@ -7,6 +7,7 @@ function createRoomForScoring(): Room {
     code: "TEST",
     hostPlayerId: "a",
     maxPlayers: 3,
+    predictionsPerList: 1,
     phase: "awards",
     createdAt: 0,
     players: [
@@ -16,6 +17,7 @@ function createRoomForScoring(): Room {
     ],
     round: {
       draftsByPlayerId: {},
+      predictions: {},
       reviewOrder: ["a", "b"],
       reviewId: "review",
       currentReviewIndex: 1,
@@ -197,4 +199,31 @@ describe("computeAwards", () => {
     expect(awards.mostLikedTierList?.authorId).toBe("b");
     expect(awards.mostLikedTierList?.averageStars).toBe(2);
   });
+});
+
+
+test("normalizes distances, then breaks prediction ties by exact hits and worst score", () => {
+  const room = createRoomForScoring();
+  const round = room.round!;
+  const [a, b] = room.players;
+  const guess = (distance: number, tierCount = 5) => ({
+    id: "test", title: "List", item: "Item", author: "Author", target: "Target",
+    tiers: Array.from({ length: tierCount }, (_, index) => String(index)),
+    actualTier: 0, guess: distance
+  });
+
+  round.predictions[a.id] = [guess(0), guess(1, 3)];
+  round.predictions[b.id] = [guess(1), guess(1)];
+  expect(computeAwards(room).bestPredictors).toEqual([
+    { username: a.username, score: 75, exact: 1, worst: 50 }
+  ]);
+
+  round.predictions[a.id] = [guess(1), guess(3)];
+  round.predictions[b.id] = [guess(2), guess(2)];
+  expect(computeAwards(room).bestPredictors).toEqual([
+    { username: b.username, score: 50, exact: 0, worst: 50 }
+  ]);
+
+  round.predictions[a.id] = [guess(1, 3), guess(1, 3)];
+  expect(computeAwards(room).bestPredictors).toHaveLength(2);
 });

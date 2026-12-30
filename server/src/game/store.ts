@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createPredictions, predictionResults, scorePredictions } from "./predictions.js";
 import { computeAwards } from "./scoring.js";
 import {
   DEFAULT_TIERS,
@@ -17,7 +18,7 @@ import {
 import { answerSchema, createInitialDraft, tierListDraftSchema, tierListSchema } from "./validation.js";
 
 export interface GameStore {
-  createRoom(hostUsername: string, maxPlayers: number): RoomMutationResult;
+  createRoom(hostUsername: string, maxPlayers: number, predictionsPerList?: number): RoomMutationResult;
   joinRoom(code: string, username: string): RoomMutationResult;
   rejoinRoom(code: string, username: string): RoomMutationResult;
   subscribePlayer(code: string, playerToken: string, socketId: string): Room;
@@ -26,6 +27,7 @@ export interface GameStore {
   startGame(code: string, playerToken: string): Room;
   saveOwnList(code: string, playerToken: string, draft: TierListInput, submit: boolean): Room;
   savePeerAnswer(code: string, playerToken: string, authorId: string, input: AnswerInput, submit: boolean): Room;
+  submitPrediction(code: string, playerToken: string, promptId: string, tier: number): Room;
   saveReviewAnswer(code: string, playerToken: string, input: AnswerInput & { reviewId: string }): Room;
   advanceReview(code: string, playerToken: string): Room;
   playAgain(code: string, playerToken: string): Room;
@@ -86,7 +88,7 @@ export class InMemoryGameStore implements GameStore {
     this.expiryTimers.set(room, timer.unref());
   }
 
-  createRoom(hostUsername: string, maxPlayers: number): RoomMutationResult {
+  createRoom(hostUsername: string, maxPlayers: number, predictionsPerList = 1): RoomMutationResult {
     if (maxPlayers < MIN_ROOM_PLAYERS || maxPlayers > MAX_ROOM_PLAYERS) {
       throw createError(400, "INVALID_ROOM_SIZE", "Room size is out of range.");
     }
@@ -98,6 +100,7 @@ export class InMemoryGameStore implements GameStore {
       code,
       hostPlayerId: hostId,
       maxPlayers,
+      predictionsPerList,
       phase: "lobby",
       players: [
         {
@@ -235,6 +238,7 @@ export class InMemoryGameStore implements GameStore {
       authoredListsByPlayerId: {},
       answersByAuthorId: {},
       reviewId: randomUUID(),
+      predictions: {},
       reviewOrder: [],
       currentReviewIndex: 0
     };
@@ -267,7 +271,7 @@ export class InMemoryGameStore implements GameStore {
     };
 
     if (submit) {
-      if (normalizedPlacements.some((value) => value === null)) {
+      if (normalizedPlacements.some((value) => value === null || value >= validated.tiers.length)) {
         throw createError(400, "UNFINISHED_SELF_ANSWER", "You need to place every option before submitting.");
       }
 
@@ -331,7 +335,7 @@ export class InMemoryGameStore implements GameStore {
     }
 
     if (submit) {
-      if (validated.placements.some((value) => value === null)) {
+      if (validated.placements.some((value) => value === null || value >= authoredList.tiers.length)) {
         throw createError(400, "UNFINISHED_PEER_ANSWER", "Place every option before submitting.");
       }
       if (validated.starRating === null) {
@@ -345,6 +349,25 @@ export class InMemoryGameStore implements GameStore {
     answer.updatedAt = Date.now();
 
     this.maybeAdvanceFromPeerAnswering(room);
+    return room;
+  }
+
+  submitPrediction(code: string, playerToken: string, promptId: string, tier: number) {
+    const room = this.requirePlayerRoom(code, playerToken);
+    const player = this.requirePlayer(room, playerToken);
+    const round = this.requireRound(room);
+    const prompt = round.predictions[player.id]?.find(entry => entry.guess === null);
+    if (room.phase !== "predictions" || !prompt || prompt.id !== promptId) {
+      throw createError(409, "STALE_PREDICTION", "That prediction is no longer active.");
+    }
+    if (!Number.isInteger(tier) || tier < 0 || tier >= prompt.tiers.length) {
+      throw createError(400, "INVALID_TIER", "Pick a tier from this list.");
+    }
+
+    prompt.guess = tier;
+    if (Object.values(round.predictions).every(queue => queue.every(entry => entry.guess !== null))) {
+      room.phase = "review";
+    }
     return room;
   }
 
@@ -371,7 +394,7 @@ export class InMemoryGameStore implements GameStore {
     if (validated.placements.length !== authoredList.options.length) {
       throw createError(400, "MISMATCHED_PLACEMENTS", "Placements must match the option count.");
     }
-    if (validated.placements.some((value) => value === null)) {
+    if (validated.placements.some((value) => value === null || value >= authoredList.tiers.length)) {
       throw createError(400, "UNFINISHED_REVIEW_ANSWER", "Every option needs a placement during review.");
     }
     if (player.id !== currentAuthorId && validated.starRating === null) {
@@ -486,7 +509,8 @@ export class InMemoryGameStore implements GameStore {
     );
 
     if (allSubmitted) {
-      room.phase = "review";
+      round.predictions = createPredictions(room, round);
+      room.phase = room.predictionsPerList ? "predictions" : "review";
       round.currentReviewIndex = 0;
     }
   }
@@ -581,6 +605,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     code: room.code,
     maxPlayers: room.maxPlayers,
     phase: room.phase,
+    predictionsPerList: room.predictionsPerList,
     canStart: room.phase === "lobby" && currentPlayer.isHost && room.players.length >= 2,
     canAdvanceReview: room.phase === "review" && currentPlayer.isHost,
     hostConnected: room.players.some((player) => player.id === room.hostPlayerId && player.connected),
@@ -661,6 +686,30 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     };
   }
 
+  if (room.phase === "predictions") {
+    const queue = round.predictions[playerId];
+    const next = queue.find(entry => entry.guess === null);
+    return {
+      room: baseRoom,
+      currentPlayer: { id: currentPlayer.id, username: currentPlayer.username, isHost: currentPlayer.isHost },
+      players: playerSummaries,
+      view: {
+        kind: "predictions",
+        prompt: next ? {
+          id: next.id,
+          title: next.title,
+          author: next.author,
+          target: next.target,
+          item: next.item,
+          tiers: [...next.tiers]
+        } : null,
+        completed: queue.filter(entry => entry.guess !== null).length,
+        total: queue.length,
+        ready: Object.values(round.predictions).filter(entries => entries.every(entry => entry.guess !== null)).length
+      }
+    };
+  }
+
   if (room.phase === "review") {
     const currentAuthorId = round.reviewOrder[round.currentReviewIndex];
     const currentList = round.authoredListsByPlayerId[currentAuthorId];
@@ -707,6 +756,10 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     players: playerSummaries,
     view: {
       kind: "awards",
+      predictions: predictionResults(round.predictions[playerId]),
+      predictionScore: room.predictionsPerList
+        ? scorePredictions(currentPlayer.username, round.predictions[playerId])
+        : null,
       awards: round.awards ?? computeAwards(room)
     }
   };

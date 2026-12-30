@@ -67,3 +67,23 @@ describe("App landing flow", () => {
     expect(await screen.findByLabelText("Password")).toBeInTheDocument();
   });
 });
+
+test("sends only the current prediction and shows the waiting state", async () => {
+  saveStoredSession(session);
+  const prompt = {
+    id: "current", title: "Fruit", author: "Alex", target: "Sam",
+    item: "Apple", tiers: ["Top", "Middle", "Bottom"]
+  };
+  const view = { kind: "predictions", completed: 0, total: 1, ready: 0, prompt };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...snapshot, view }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ...snapshot, view: { ...view, completed: 1, ready: 1, prompt: null } }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: /Sam.*Apple/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Middle" }));
+  expect(await screen.findByText(/Review starts/)).toBeInTheDocument();
+  expect(request.mock.calls[1][0]).toBe(`/api/rooms/${session.roomCode}/predictions`);
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ promptId: "current", tier: 1 });
+});

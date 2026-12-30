@@ -86,6 +86,54 @@ describe("InMemoryGameStore", () => {
     expect(rejoin.room.players.find((player) => player.username === "Alex")?.connected).toBe(true);
   });
 
+  test.each([0, 1, 5])("handles %i guesses per list with only two players", (count) => {
+    const store = new InMemoryGameStore();
+    const host = store.createRoom("Host", 4, count);
+    const code = host.room.code;
+    const guest = store.joinRoom(code, "Guest");
+    const tokens = [host.playerToken!, guest.playerToken!];
+    const list = { title: "Fruit", tiers: ["Yes", "No"], options: ["Apple", "Pear"], placements: [0, 1] };
+    store.startGame(code, tokens[0]);
+    for (const token of tokens) {
+      store.saveOwnList(code, token, list, true);
+    }
+    for (const [index, token] of tokens.entries()) {
+      store.savePeerAnswer(code, token, host.room.players[1 - index].id, { placements: [1, 0], starRating: 4 }, true);
+    }
+
+    for (const [index, token] of tokens.entries()) {
+      const items = new Set<string>();
+      for (let turn = 0; turn < Math.min(count, 2); turn++) {
+        const { view } = store.getSession(code, token);
+        if (view.kind !== "predictions" || !view.prompt) {
+          throw new Error("Expected a prediction");
+        }
+        expect(view.prompt.target).toBe(host.room.players[1 - index].username);
+        expect(view.total).toBe(Math.min(count, 2));
+        items.add(view.prompt.item);
+        store.submitPrediction(code, token, view.prompt.id, list.options.indexOf(view.prompt.item));
+      }
+      expect(items.size).toBe(Math.min(count, 2));
+    }
+
+    for (const token of tokens) {
+      const { view } = store.getSession(code, tokens[0]);
+      if (view.kind !== "review") {
+        throw new Error("Expected review");
+      }
+      store.saveReviewAnswer(code, token, { reviewId: view.reviewId, placements: [1, 0], starRating: null });
+      store.advanceReview(code, tokens[0]);
+    }
+    const { view } = store.getSession(code, tokens[0]);
+    if (view.kind !== "awards") {
+      throw new Error("Expected awards");
+    }
+    expect(view.awards.bestPredictors).toHaveLength(count ? 2 : 0);
+    expect(view.predictions).toHaveLength(Math.min(count, 2));
+    expect(view.predictionScore?.score ?? null).toBe(count ? 100 : null);
+    expect(view.predictions.every(result => result.actual === result.guess)).toBe(true);
+  });
+
   test("computes awards after the review phase finishes", () => {
     const { store, host, second, third } = createStartedRoom();
     const payload = {
@@ -108,6 +156,37 @@ describe("InMemoryGameStore", () => {
       [third.playerToken!, second.room.players[1].id, [0, 1, 2], 4]
     ] as const) {
       store.savePeerAnswer(host.room.code, playerToken, authorId, { placements, starRating: stars }, true);
+    }
+
+    const players = [host, second, third];
+    for (const [index, participant] of players.entries()) {
+      const token = participant.playerToken!;
+      const me = host.room.players[index];
+      const authors = new Set<string>();
+      for (let turn = 0; turn < 2; turn++) {
+        const { view } = store.getSession(host.room.code, token);
+        if (view.kind !== "predictions" || !view.prompt) {
+          throw new Error("Expected an active prediction");
+        }
+        const prompt = view.prompt;
+        expect(view.completed).toBe(turn);
+        expect(view.total).toBe(2);
+        expect(prompt).not.toHaveProperty("actualTier");
+        expect(prompt.target).not.toBe(me.username);
+        expect(prompt.author).not.toBe(me.username);
+        authors.add(prompt.author);
+        expect(() => store.submitPrediction(host.room.code, token, prompt.id, 3)).toThrow();
+        expect(() => store.submitPrediction(host.room.code, players[(index + 1) % 3].playerToken!, prompt.id, 0)).toThrow();
+        const answer = payload.options.indexOf(prompt.item);
+        store.submitPrediction(host.room.code, token, prompt.id, index === 0 ? answer : (answer + 1) % 3);
+        expect(() => store.submitPrediction(host.room.code, token, prompt.id, 0)).toThrow();
+      }
+      expect(authors.size).toBe(2);
+      if (index < 2) {
+        expect(store.getSession(host.room.code, token).view).toMatchObject({
+          kind: "predictions", prompt: null, ready: index + 1
+        });
+      }
     }
 
     for (let index = 0; index < 3; index += 1) {
@@ -146,6 +225,9 @@ describe("InMemoryGameStore", () => {
     const session = store.getSession(host.room.code, host.playerToken!);
     expect(session.view.kind).toBe("awards");
     if (session.view.kind === "awards") {
+      expect(session.view.predictions).toHaveLength(2);
+      expect(session.view.predictionScore).toMatchObject({ exact: 2, score: 100 });
+      expect(session.view.awards.bestPredictors.map(winner => winner.username)).toEqual(["Host"]);
       expect(session.view.awards.mostLikedTierList).not.toBeNull();
     }
   });

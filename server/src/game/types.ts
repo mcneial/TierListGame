@@ -10,7 +10,7 @@ export const MAX_OPTIONS = 100;
 export const MIN_TIERS = 2;
 export const MAX_TIERS = 10;
 
-export type RoomPhase = "lobby" | "authoring" | "peerAnswering" | "review" | "awards";
+export type RoomPhase = "lobby" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface Player {
   id: string;
@@ -50,7 +50,13 @@ export interface AuthoringDraft {
   updatedAt: number;
 }
 
+export interface Prediction extends PredictionPrompt {
+  actualTier: number;
+  guess: number | null;
+}
+
 export interface RoundState {
+  predictions: Record<string, Prediction[]>;
   draftsByPlayerId: Record<string, AuthoringDraft>;
   authoredListsByPlayerId: Record<string, AuthoredTierList>;
   answersByAuthorId: Record<string, Record<string, Answer>>;
@@ -64,6 +70,7 @@ export interface Room {
   code: string;
   hostPlayerId: string;
   maxPlayers: number;
+  predictionsPerList: number;
   phase: RoomPhase;
   players: Player[];
   round: RoundState | null;
@@ -78,7 +85,35 @@ export interface PairScore {
   score: number;
 }
 
+export interface PredictionPrompt {
+  id: string;
+  title: string;
+  author: string;
+  target: string;
+  item: string;
+  tiers: string[];
+}
+
+export interface PredictionResult {
+  title: string;
+  author: string;
+  target: string;
+  item: string;
+  guess: string;
+  actual: string;
+  distance: number;
+  score: number;
+}
+
+export interface PredictorScore {
+  username: string;
+  score: number;
+  exact: number;
+  worst: number;
+}
+
 export interface AwardsPayload {
+  bestPredictors: PredictorScore[];
   mostLikedTierList: {
     authorId: string;
     authorUsername: string;
@@ -130,6 +165,7 @@ export interface SessionResponse {
   room: {
     code: string;
     maxPlayers: number;
+    predictionsPerList: number;
     phase: RoomPhase;
     canStart: boolean;
     canAdvanceReview: boolean;
@@ -162,6 +198,13 @@ export interface SessionResponse {
         answer: Answer | null;
       }
     | {
+        kind: "predictions";
+        prompt: PredictionPrompt | null;
+        completed: number;
+        total: number;
+        ready: number;
+      }
+    | {
         kind: "review";
         reviewId: string;
         reviewIndex: number;
@@ -172,6 +215,8 @@ export interface SessionResponse {
       }
     | {
         kind: "awards";
+        predictions: PredictionResult[];
+        predictionScore: PredictorScore | null;
         awards: AwardsPayload;
       };
 }

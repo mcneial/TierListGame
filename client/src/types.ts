@@ -1,4 +1,4 @@
-export type RoomPhase = "lobby" | "authoring" | "peerAnswering" | "review" | "awards";
+export type RoomPhase = "lobby" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface PlayerSummary {
   id: string;
@@ -44,7 +44,35 @@ export interface AnswerView {
   starRating: number | null;
 }
 
+export interface PredictionPrompt {
+  id: string;
+  title: string;
+  author: string;
+  target: string;
+  item: string;
+  tiers: string[];
+}
+
+export interface PredictionResult {
+  title: string;
+  author: string;
+  target: string;
+  item: string;
+  guess: string;
+  actual: string;
+  distance: number;
+  score: number;
+}
+
+export interface PredictorScore {
+  username: string;
+  score: number;
+  exact: number;
+  worst: number;
+}
+
 export interface AwardsPayload {
+  bestPredictors: PredictorScore[];
   mostLikedTierList: {
     authorId: string;
     authorUsername: string;
@@ -83,6 +111,7 @@ export interface SessionResponse {
   room: {
     code: string;
     maxPlayers: number;
+    predictionsPerList: number;
     phase: RoomPhase;
     canStart: boolean;
     canAdvanceReview: boolean;
@@ -115,6 +144,13 @@ export interface SessionResponse {
         answer: Answer | null;
       }
     | {
+        kind: "predictions";
+        prompt: PredictionPrompt | null;
+        completed: number;
+        total: number;
+        ready: number;
+      }
+    | {
         kind: "review";
         reviewId: string;
         reviewIndex: number;
@@ -125,6 +161,8 @@ export interface SessionResponse {
       }
     | {
         kind: "awards";
+        predictions: PredictionResult[];
+        predictionScore: PredictorScore | null;
         awards: AwardsPayload;
       };
 }
