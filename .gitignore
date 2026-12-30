@@ -5,3 +5,9 @@ coverage
 client/dist
 server/dist
 *.log
+
+# Local non-development outputs and existing mobile screenshot exports
+/artifacts/
+/mobile-screenshots/
+/mobile-screenshots.html
+/mobile-screenshots.zip
