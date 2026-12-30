@@ -41,10 +41,16 @@ export async function authorizeHost(password: string) {
   });
 }
 
-export async function createRoom(username: string, maxPlayers: number, predictionsPerList = 1) {
+export async function createRoom(
+  username: string,
+  maxPlayers: number,
+  predictionsPerList = 1,
+  authoringSeconds = 0,
+  secondsPerList = 0
+) {
   return request<StoredSession>("/api/rooms", {
     method: "POST",
-    body: JSON.stringify({ username, maxPlayers, predictionsPerList })
+    body: JSON.stringify({ username, maxPlayers, predictionsPerList, authoringSeconds, secondsPerList })
   });
 }
 
@@ -67,6 +73,14 @@ export async function joinRoom(roomCode: string, username: string) {
 
 export async function getSession({ roomCode, playerToken }: StoredSession) {
   return request<SessionResponse>(`/api/rooms/${roomCode}/session`, {}, playerToken);
+}
+
+export async function controlTimer(session: StoredSession, phaseId: string, action: "extend" | "end") {
+  return request<{ ok: true }>(
+    `/api/rooms/${session.roomCode}/timer`,
+    { method: "POST", body: JSON.stringify({ phaseId, action }) },
+    session.playerToken
+  );
 }
 
 export async function startGame(session: StoredSession) {

@@ -13,20 +13,25 @@ export function createPredictions(room: Room, round: RoundState) {
   const { players, predictionsPerList } = room;
   // Use the same count on every list, even when the shortest list has just two items.
   const lists = Object.values(round.authoredListsByPlayerId);
-  const count = Math.min(predictionsPerList, ...lists.map(list => list.options.length * (players.length - 1)));
+  const count = Math.min(predictionsPerList, ...lists.map(list => {
+    const targetCount = Object.keys(round.answersByAuthorId[list.authorId]).length;
+    return list.options.length * Math.max(1, targetCount - 1);
+  }));
   const queues: Record<string, Prediction[]> = {};
   for (const player of players) {
     queues[player.id] = [];
   }
 
+  // Players whose own draft was skipped still get the same number of guesses.
+  const listsPerPlayer = Math.max(0, lists.length - 1);
   for (const list of shuffle(lists)) {
     const author = players.find(player => player.id === list.authorId)!;
     const answers = round.answersByAuthorId[list.authorId];
     // Share the draw across players. Cycle through targets before repeating one.
-    const targets = shuffle([...players]);
+    const targets = shuffle(players.filter(target => answers[target.id]?.submitted));
     const items = targets.map(() => shuffle(list.options.map((_, index) => index)));
     for (const player of players) {
-      if (player.id === author.id) {
+      if (player.id === author.id || queues[player.id].length >= listsPerPlayer * count) {
         continue;
       }
       const eligible = targets.filter(target => target.id !== player.id);

@@ -8,6 +8,8 @@ function createRoomForScoring(): Room {
     hostPlayerId: "a",
     maxPlayers: 3,
     predictionsPerList: 1,
+    authoringSeconds: 0,
+    secondsPerList: 0,
     phase: "awards",
     createdAt: 0,
     players: [
@@ -17,6 +19,9 @@ function createRoomForScoring(): Room {
     ],
     round: {
       draftsByPlayerId: {},
+      phaseId: "phase",
+      authoringDeadline: null,
+      answerDeadlines: {},
       predictions: {},
       reviewOrder: ["a", "b"],
       reviewId: "review",

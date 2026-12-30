@@ -11,6 +11,17 @@ function createStartedRoom() {
 }
 
 describe("InMemoryGameStore", () => {
+  test("allows 20 players including the host and rejects player 21", () => {
+    const store = new InMemoryGameStore();
+    const { room } = store.createRoom("Host", 20);
+    for (let i = 1; i < 20; i++) {
+      store.joinRoom(room.code, `Player ${i}`);
+    }
+    expect(room.players).toHaveLength(20);
+    expect(() => store.joinRoom(room.code, "One more")).toThrow(/full/i);
+    expect(() => store.createRoom("Host", 21)).toThrow();
+  });
+
   test("requires host auth separately but creates room codes without ambiguous characters", () => {
     const store = new InMemoryGameStore();
     const result = store.createRoom("Host", 4);
@@ -229,6 +240,100 @@ describe("InMemoryGameStore", () => {
       expect(session.view.predictionScore).toMatchObject({ exact: 2, score: 100 });
       expect(session.view.awards.bestPredictors.map(winner => winner.username)).toEqual(["Host"]);
       expect(session.view.awards.mostLikedTierList).not.toBeNull();
+    }
+  });
+});
+
+
+describe("phase timers", () => {
+  function setup(authoringSeconds: number, secondsPerList: number, predictions = 0) {
+    const store = new InMemoryGameStore();
+    const host = store.createRoom("Alex", 4, predictions, { authoringSeconds, secondsPerList });
+    const { code } = host.room;
+    const guest = store.joinRoom(code, "Blair");
+    const other = store.joinRoom(code, "Casey");
+    const tokens = [host.playerToken!, guest.playerToken!, other.playerToken!];
+    const room = store.startGame(code, tokens[0]);
+    const timer = (index = 0) => store.getSession(code, tokens[index]).room.timer!;
+    const list = { title: "Fruit", tiers: ["Top", "Bottom"], options: ["Apple", "Pear"], placements: [0, 1] };
+    return { room, store, code, timer, tokens, list };
+  }
+
+  test("timers are optional and a room without timers cannot be forced ahead", () => {
+    const { store, timer, tokens, code, room } = setup(0, 0);
+    expect(timer()).toBeNull();
+    expect(() => store.controlTimer(code, tokens[0], room.round!.phaseId, "end")).toThrow();
+  });
+
+  test("uses a shared deadline, allows overtime, and keeps completed drafts only", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      const { store, timer, room, code, tokens, list } = setup(20, 30);
+      const id = timer().id;
+      expect(timer(1).deadline).toBe(120_000);
+      expect(() => store.controlTimer(code, tokens[1], id, "extend")).toThrow();
+      expect(() => store.controlTimer(code, tokens[0], id, "end")).toThrow(/complete list/);
+      clock.mockReturnValue(124_000);
+      expect(room.phase).toBe("authoring");
+      store.controlTimer(code, tokens[0], id, "extend");
+      expect(timer(1).deadline).toBe(184_000);
+      store.saveOwnList(code, tokens[0], list, false);
+      store.saveOwnList(code, tokens[1], { ...list, placements: [0, null] }, false);
+      store.controlTimer(code, tokens[0], id, "end");
+      expect(room.phase).toBe("peerAnswering");
+      expect(timer().deadline).toBeNull();
+      expect(timer(1).deadline).toBe(154_000);
+      expect(timer().active).toHaveLength(2);
+      expect(() => store.controlTimer(code, tokens[0], id, "end")).toThrow();
+      store.controlTimer(code, tokens[0], timer().id, "end");
+      expect(room.phase).toBe("review");
+      const { view } = store.getSession(code, tokens[1]);
+      expect(view).toMatchObject({ kind: "review", totalReviews: 1, editablePlayerId: "" });
+      store.advanceReview(code, tokens[0]);
+      expect(room.phase).toBe("awards");
+      expect(room.round?.awards?.mostLikedTierList).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("starts each player's next list independently and never resets time on autosave", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      const { store, timer, room, code, tokens, list } = setup(0, 45, 1);
+      for (const token of tokens) {
+        store.saveOwnList(code, token, list, true);
+      }
+      const id = timer().id;
+      const input = { placements: [1, 0], starRating: 4 };
+      const [host, second, third] = room.players;
+      clock.mockReturnValue(110_000);
+      store.savePeerAnswer(code, tokens[0], second.id, input, false);
+      expect(timer().deadline).toBe(145_000);
+      expect(() => store.savePeerAnswer(code, tokens[0], third.id, input, true)).toThrow();
+      store.savePeerAnswer(code, tokens[0], second.id, input, true);
+      expect(timer().deadline).toBe(155_000);
+      expect(timer(1).deadline).toBe(145_000);
+      clock.mockReturnValue(150_000);
+      store.controlTimer(code, tokens[0], id, "extend");
+      expect(timer().deadline).toBe(215_000);
+      expect(timer(1).deadline).toBe(210_000);
+      store.savePeerAnswer(code, tokens[1], host.id, input, true);
+      expect(timer(1).deadline).toBe(195_000);
+      store.savePeerAnswer(code, tokens[0], third.id, input, true);
+      expect(timer().deadline).toBeNull();
+      store.savePeerAnswer(code, tokens[2], host.id, input, false);
+      store.controlTimer(code, tokens[0], id, "end");
+      expect(timer()).toBeNull();
+      expect(room.phase).toBe("predictions");
+      expect(room.round!.answersByAuthorId[host.id][third.id].submitted).toBe(true);
+      expect(room.round!.answersByAuthorId[second.id][third.id]).toBeUndefined();
+      for (const token of tokens) {
+        const { view } = store.getSession(code, token);
+        expect(view).toMatchObject({ kind: "predictions", total: 2 });
+      }
+    } finally {
+      clock.mockRestore();
     }
   });
 });

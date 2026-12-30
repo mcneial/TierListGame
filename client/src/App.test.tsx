@@ -87,3 +87,24 @@ test("sends only the current prediction and shows the waiting state", async () =
   expect(request.mock.calls[1][0]).toBe(`/api/rooms/${session.roomCode}/predictions`);
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ promptId: "current", tier: 1 });
 });
+
+test("keeps an expired list editable without showing guests host controls", async () => {
+  saveStoredSession(session);
+  const timer = {
+    id: "phase",
+    serverNow: 10_000,
+    deadline: 10_000,
+    active: [{ username: "Guest", deadline: 10_000 }]
+  };
+  const data = {
+    ...snapshot,
+    room: { ...snapshot.room, timer },
+    currentPlayer: { ...snapshot.currentPlayer, isHost: false }
+  };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(data)));
+  render(<App />);
+  expect(await screen.findByRole("timer")).toHaveTextContent("0:00");
+  expect(screen.getByRole("status")).toHaveTextContent(/keep editing/);
+  expect(screen.queryByRole("button", { name: "End phase" })).toBeNull();
+  expect(screen.getByLabelText("Tier list title")).toBeEnabled();
+});

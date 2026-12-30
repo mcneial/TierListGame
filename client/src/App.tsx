@@ -4,6 +4,7 @@ import {
   advanceReview,
   ApiError,
   authorizeHost,
+  controlTimer,
   createRoom,
   getSession,
   joinRoom,
@@ -19,6 +20,7 @@ import {
 import { createDefaultDraft, ensurePlacementLength, normalizeDraft, serializeDraftForAutosave } from "./draftUtils";
 import { clearStoredSession, loadStoredSession, saveStoredSession } from "./storage";
 import type {
+  PhaseTimer,
   PredictionPrompt,
   AnswerView,
   AuthoringDraft,
@@ -26,6 +28,8 @@ import type {
   StoredSession,
   TierListDraftPayload
 } from "./types";
+
+const MAX_ROOM_PLAYERS = 20;
 
 type LandingMode = "landing" | "hostPassword" | "hostSetup" | "join";
 
@@ -274,6 +278,8 @@ function AppContent() {
   const [hostPassword, setHostPassword] = useState("");
   const [hostUsername, setHostUsername] = useState("");
   const [hostPlayerCount, setHostPlayerCount] = useState(6);
+  const [authoringSeconds, setAuthoringSeconds] = useState(0);
+  const [secondsPerList, setSecondsPerList] = useState(0);
   const [predictionsPerList, setPredictionsPerList] = useState(1);
   const [joinRoomCode, setJoinRoomCode] = useState("");
   const [joinUsername, setJoinUsername] = useState("");
@@ -392,7 +398,9 @@ function AppContent() {
   }, [session?.playerToken, session?.roomCode]);
 
   useEffect(() => {
-    if (sessionData?.view.kind === "authoring") {
+    if (sessionData?.view.kind !== "authoring") {
+      authoringDirtyRef.current = null;
+    } else {
       if (!authoringDirtyRef.current || sessionData.view.submitted) {
         authoringDirtyRef.current = null;
         setAuthoringDraft(sessionData.view.draft);
@@ -401,7 +409,10 @@ function AppContent() {
   }, [sessionData]);
 
   useEffect(() => {
-    if (sessionData?.view.kind === "peerAnswering" && sessionData.view.answer) {
+    if (sessionData?.view.kind !== "peerAnswering" || !sessionData.view.answer) {
+      activePeerAuthorIdRef.current = null;
+      peerDirtyRef.current = null;
+    } else {
       const authorId = sessionData.view.currentList?.authorId ?? null;
       if (authorId !== activePeerAuthorIdRef.current) {
         activePeerAuthorIdRef.current = authorId;
@@ -423,22 +434,28 @@ function AppContent() {
     if (sessionData?.view.kind === "review") {
       const reviewView = sessionData.view;
       const mine = reviewView.answerOptions.find((answer) => answer.playerId === reviewView.editablePlayerId);
-      if (mine) {
-        const authorId = reviewView.currentList.authorId;
-        if (authorId !== activeReviewAuthorIdRef.current) {
-          activeReviewAuthorIdRef.current = authorId;
-          reviewDirtyRef.current = null;
-          setReviewAnswerDraft({
-            placements: [...mine.placements],
-            starRating: mine.starRating
-          });
-          setReviewPlayerId(mine.playerId);
-        } else if (!reviewDirtyRef.current) {
-          setReviewAnswerDraft({
-            placements: [...mine.placements],
-            starRating: mine.starRating
-          });
+      if (!mine) {
+        reviewDirtyRef.current = null;
+        if (activeReviewAuthorIdRef.current !== reviewView.currentList.authorId) {
+          activeReviewAuthorIdRef.current = reviewView.currentList.authorId;
+          setReviewPlayerId(reviewView.answerOptions[0].playerId);
         }
+        return;
+      }
+      const authorId = reviewView.currentList.authorId;
+      if (authorId !== activeReviewAuthorIdRef.current) {
+        activeReviewAuthorIdRef.current = authorId;
+        reviewDirtyRef.current = null;
+        setReviewAnswerDraft({
+          placements: [...mine.placements],
+          starRating: mine.starRating
+        });
+        setReviewPlayerId(mine.playerId);
+      } else if (!reviewDirtyRef.current) {
+        setReviewAnswerDraft({
+          placements: [...mine.placements],
+          starRating: mine.starRating
+        });
       }
     }
   }, [sessionData]);
@@ -493,7 +510,7 @@ function AppContent() {
     setActionBusy(true);
     setError(null);
     try {
-      const nextSession = await createRoom(hostUsername, hostPlayerCount, predictionsPerList);
+      const nextSession = await createRoom(hostUsername, hostPlayerCount, predictionsPerList, authoringSeconds, secondsPerList);
       await persistNewSession(nextSession);
     } catch (caughtError) {
       setError(caughtError instanceof ApiError ? caughtError.message : "Could not create room.");
@@ -579,7 +596,7 @@ function AppContent() {
           <div className="hero-copy-column">
             <div className="hero-badges">
               <span className="hero-badge">Realtime party game</span>
-              <span className="hero-badge muted">2–16 players</span>
+              <span className="hero-badge muted">2–{MAX_ROOM_PLAYERS} players</span>
             </div>
             <h1>The Tier List Game</h1>
             <p className="hero-copy">Build your list, guess your friends’ rankings, and compare the results live.</p>
@@ -646,11 +663,16 @@ function AppContent() {
                   <input
                     type="number"
                     min={2}
-                    max={16}
+                    max={MAX_ROOM_PLAYERS}
                     value={hostPlayerCount}
-                    onChange={(event) => setHostPlayerCount(clamp(Number(event.target.value) || 2, 2, 16))}
+                    onChange={(event) => setHostPlayerCount(clamp(Number(event.target.value) || 2, 2, MAX_ROOM_PLAYERS))}
                   />
                 </label>
+                <div className="timer-settings">
+                  <TimerSetting label="Creation timer" seconds={authoringSeconds} onChange={setAuthoringSeconds} />
+                  <TimerSetting label="Answer timer per list" seconds={secondsPerList} onChange={setSecondsPerList} />
+                </div>
+                <small>Each player gets a fresh countdown for each list they answer. At zero, play continues until everyone submits or the host ends the phase.</small>
                 <label className="field">
                   <span>Guesses per other player’s list</span>
                   <select value={predictionsPerList} onChange={(event) => setPredictionsPerList(Number(event.target.value))}>
@@ -710,6 +732,8 @@ function AppContent() {
     );
   }
 
+  const phaseTimer = sessionData.room.timer;
+
   return (
     <main className="shell room-shell">
       <header className="topbar room-topbar">
@@ -739,7 +763,10 @@ function AppContent() {
               ? "Predictions are off for this room."
               : sessionData.players.length === 1
                 ? `Predictions are on. Each player gets up to ${sessionData.room.predictionsPerList} per other player's list.`
-                : `Everyone gets up to ${sessionData.room.predictionsPerList * (sessionData.players.length - 1)} guesses across the other players’ lists.`}
+                : `Guesses per player with this group: up to ${sessionData.room.predictionsPerList * (sessionData.players.length - 1)}.`}
+          </p>
+          <p className="hint">
+            Creation: {durationLabel(sessionData.room.authoringSeconds)} · Each peer list: {durationLabel(sessionData.room.secondsPerList)}
           </p>
           {sessionData.room.canStart ? (
             <button
@@ -780,6 +807,21 @@ function AppContent() {
           ))}
         </div>
       </details>
+
+      {phaseTimer && (
+        <PhaseClock
+          key={phaseTimer.id}
+          timer={phaseTimer}
+          creating={sessionData.view.kind === "authoring"}
+          finished={sessionData.view.kind === "authoring" ? sessionData.view.submitted : !currentPeerList}
+          host={sessionData.currentPlayer.isHost}
+          busy={actionBusy}
+          onAction={action => runRoomAction(
+            () => controlTimer(session, phaseTimer.id, action),
+            "timer:updated"
+          )}
+        />
+      )}
 
       {sessionData.view.kind === "authoring" && (
         <section className="content-grid">
@@ -1025,7 +1067,11 @@ function AppContent() {
                 <p className="eyebrow">Review {sessionData.view.reviewIndex + 1} of {sessionData.view.totalReviews}</p>
                 <h2>{sessionData.view.currentList.title}</h2>
               </div>
-              <p className="hint">You can edit your answer until the host moves on.</p>
+              <p className="hint">
+                {sessionData.view.editablePlayerId
+                  ? "You can edit your answer until the host moves on."
+                  : "Your answer was skipped when time ended. You can view the submitted rankings."}
+              </p>
             </div>
 
             <div className="stack">
@@ -1056,7 +1102,7 @@ function AppContent() {
                 />
               )}
 
-              {reviewPlayerId === sessionData.view.editablePlayerId ? (
+              {sessionData.view.editablePlayerId && reviewPlayerId === sessionData.view.editablePlayerId ? (
                 <section className="panel mini-panel">
                   <p className="eyebrow">Your final rating</p>
                   {sessionData.view.currentList.authorId === sessionData.currentPlayer.id ? (
@@ -1068,9 +1114,9 @@ function AppContent() {
                     />
                   )}
                 </section>
-              ) : (
-                <p className="hint">Switch the dropdown back to your own name any time you want to edit your answer.</p>
-              )}
+              ) : sessionData.view.editablePlayerId ? (
+                <p className="hint">Select your name to edit your answer.</p>
+              ) : null}
 
               {sessionData.room.canAdvanceReview && (
                 <button
@@ -1216,6 +1262,93 @@ function AppContent() {
 
       {error && <p className="error-banner fixed-error">{error}</p>}
     </main>
+  );
+}
+
+function durationLabel(seconds: number) {
+  if (!seconds) {
+    return "Off";
+  }
+  return seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} sec`;
+}
+
+function TimerSetting({ label, seconds, onChange }: {
+  label: string;
+  seconds: number;
+  onChange: (seconds: number) => void;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select value={seconds} onChange={event => onChange(Number(event.target.value))}>
+        {[0, 15, 30, 45, 60, 120, 180, 300, 600, 900, 1200, 1800, 3600].map(value => (
+          <option key={value} value={value}>{durationLabel(value)}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function PhaseClock({ timer, creating, finished, host, busy, onAction }: {
+  timer: PhaseTimer;
+  creating: boolean;
+  finished: boolean;
+  host: boolean;
+  busy: boolean;
+  onAction: (action: "extend" | "end") => void;
+}) {
+  const [now, setNow] = useState(timer.serverNow);
+  useEffect(() => {
+    // A fresh snapshot resynchronizes the display after reconnects and backgrounding.
+    const offset = timer.serverNow - Date.now();
+    setNow(timer.serverNow);
+    const interval = window.setInterval(() => setNow(Date.now() + offset), 500);
+    return () => window.clearInterval(interval);
+  }, [timer.serverNow]);
+
+  const overdue = timer.active.filter(player => player.deadline <= now);
+  const nearest = Math.min(...timer.active.map(player => player.deadline));
+  const deadline = finished || timer.deadline === null ? nearest : timer.deadline;
+  const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+  const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const label = creating ? "List creation" : finished ? "Earliest active list" : "This list";
+
+  const endPhase = () => {
+    const message = creating
+      ? "End list creation for everyone? Complete saved lists will be included. Unfinished lists will be skipped."
+      : "End answering for everyone, including later lists? Complete saved rankings with a star rating will count. Unfinished answers will be skipped.";
+    if (window.confirm(message)) {
+      onAction("end");
+    }
+  };
+
+  return (
+    <>
+      <div className={`phase-clock clock-line${seconds <= 10 ? " clock-warning" : ""}`}>
+        <strong>{label}</strong>
+        <span role="timer" aria-label={label}>{clock}</span>
+      </div>
+      {seconds === 0 && !finished && (
+        <p role="status" className="hint">Time’s up. You can keep editing until the host ends the phase.</p>
+      )}
+      {host && (
+        <section className="timer-controls" aria-label="Host timer controls">
+          <p className="hint">
+            {overdue.length
+              ? `Out of time: ${overdue.map(player => player.username).join(", ")}`
+              : `${timer.active.length} still working`}
+          </p>
+          <div className="timer-actions">
+            <button type="button" className="ghost-button" disabled={busy} onClick={() => onAction("extend")}>
+              {creating ? "+1 min" : "+1 min to active lists"}
+            </button>
+            <button type="button" className="ghost-button" disabled={busy} onClick={endPhase}>
+              End phase
+            </button>
+          </div>
+        </section>
+      )}
+    </>
   );
 }
 

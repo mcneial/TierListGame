@@ -17,8 +17,14 @@ import {
 } from "./types.js";
 import { answerSchema, createInitialDraft, tierListDraftSchema, tierListSchema } from "./validation.js";
 
+interface TimerSettings {
+  authoringSeconds: number;
+  secondsPerList: number;
+}
+
 export interface GameStore {
-  createRoom(hostUsername: string, maxPlayers: number, predictionsPerList?: number): RoomMutationResult;
+  controlTimer(code: string, playerToken: string, phaseId: string, action: "extend" | "end"): Room;
+  createRoom(hostUsername: string, maxPlayers: number, predictionsPerList?: number, timers?: TimerSettings): RoomMutationResult;
   joinRoom(code: string, username: string): RoomMutationResult;
   rejoinRoom(code: string, username: string): RoomMutationResult;
   subscribePlayer(code: string, playerToken: string, socketId: string): Room;
@@ -88,7 +94,12 @@ export class InMemoryGameStore implements GameStore {
     this.expiryTimers.set(room, timer.unref());
   }
 
-  createRoom(hostUsername: string, maxPlayers: number, predictionsPerList = 1): RoomMutationResult {
+  createRoom(
+    hostUsername: string,
+    maxPlayers: number,
+    predictionsPerList = 1,
+    timers: TimerSettings = { authoringSeconds: 0, secondsPerList: 0 }
+  ): RoomMutationResult {
     if (maxPlayers < MIN_ROOM_PLAYERS || maxPlayers > MAX_ROOM_PLAYERS) {
       throw createError(400, "INVALID_ROOM_SIZE", "Room size is out of range.");
     }
@@ -101,6 +112,8 @@ export class InMemoryGameStore implements GameStore {
       hostPlayerId: hostId,
       maxPlayers,
       predictionsPerList,
+      authoringSeconds: timers.authoringSeconds,
+      secondsPerList: timers.secondsPerList,
       phase: "lobby",
       players: [
         {
@@ -234,6 +247,9 @@ export class InMemoryGameStore implements GameStore {
 
     room.phase = "authoring";
     room.round = {
+      phaseId: randomUUID(),
+      authoringDeadline: room.authoringSeconds ? Date.now() + room.authoringSeconds * 1000 : null,
+      answerDeadlines: {},
       draftsByPlayerId: Object.fromEntries(room.players.map((candidate) => [candidate.id, createInitialDraft()])),
       authoredListsByPlayerId: {},
       answersByAuthorId: {},
@@ -322,11 +338,15 @@ export class InMemoryGameStore implements GameStore {
     }
 
     const answer = round.answersByAuthorId[authorId]?.[player.id];
-    if (answer?.submitted && !submit) {
+    if (answer?.submitted) {
       return room;
     }
     if (!answer) {
       throw createError(404, "ANSWER_NOT_FOUND", "No answer slot exists for that player.");
+    }
+
+    if (room.secondsPerList && pendingList(round, player.id) !== authorId) {
+      throw createError(409, "NOT_CURRENT_LIST", "Answer your current list first.");
     }
 
     const validated = answerSchema.parse(input);
@@ -348,6 +368,9 @@ export class InMemoryGameStore implements GameStore {
     answer.submitted = submit || answer.submitted;
     answer.updatedAt = Date.now();
 
+    if (submit) {
+      this.startListTimer(room, player.id);
+    }
     this.maybeAdvanceFromPeerAnswering(room);
     return room;
   }
@@ -460,15 +483,92 @@ export class InMemoryGameStore implements GameStore {
     return room;
   }
 
-  private maybeAdvanceFromAuthoring(room: Room) {
+  private startListTimer(room: Room, playerId: string) {
+    const round = this.requireRound(room);
+    if (room.secondsPerList && pendingList(round, playerId)) {
+      round.answerDeadlines[playerId] = Date.now() + room.secondsPerList * 1000;
+    } else {
+      delete round.answerDeadlines[playerId];
+    }
+  }
+
+  controlTimer(code: string, playerToken: string, phaseId: string, action: "extend" | "end") {
+    const room = this.requirePlayerRoom(code, playerToken);
+    const player = this.requirePlayer(room, playerToken);
+    this.assertHost(room, player.id);
+    const round = this.requireRound(room);
+    if (getPhaseTimer(room, player.id)?.id !== phaseId) {
+      throw createError(409, "STALE_TIMER", "This timer is no longer active.");
+    }
+
+    if (action === "extend") {
+      const now = Date.now();
+      if (room.phase === "authoring" && round.authoringDeadline !== null) {
+        round.authoringDeadline = Math.max(now, round.authoringDeadline) + 60_000;
+      } else {
+        for (const [id, deadline] of Object.entries(round.answerDeadlines)) {
+          round.answerDeadlines[id] = Math.max(now, deadline) + 60_000;
+        }
+      }
+    } else if (room.phase === "authoring") {
+      this.finishAuthoring(room);
+    } else {
+      this.finishPeerAnswers(room);
+    }
+    return room;
+  }
+
+  private finishAuthoring(room: Room) {
+    const round = this.requireRound(room);
+    // Use the normal submission path so that a saved list must meet the same rules.
+    for (const player of room.players) {
+      const draft = round.draftsByPlayerId[player.id];
+      if (!draft || draft.submitted) {
+        continue;
+      }
+      const parsed = tierListSchema.safeParse(draft);
+      if (parsed.success && parsed.data.placements.every(tier => tier !== null && tier < draft.tiers.length)) {
+        this.saveOwnList(room.code, player.playerToken, parsed.data, true);
+      }
+    }
+    if (room.phase !== "authoring") {
+      return;
+    }
+    if (!Object.keys(round.authoredListsByPlayerId).length) {
+      throw createError(409, "NO_LISTS", "At least one complete list is needed. Add time so a player can finish.");
+    }
+    this.maybeAdvanceFromAuthoring(room, true);
+  }
+
+  private finishPeerAnswers(room: Room) {
+    const round = this.requireRound(room);
+    for (const [authorId, answers] of Object.entries(round.answersByAuthorId)) {
+      const list = round.authoredListsByPlayerId[authorId];
+      for (const answer of Object.values(answers)) {
+        if (answer.submitted) {
+          continue;
+        }
+        if (answer.starRating !== null && answer.placements.every(tier => tier !== null && tier < list.tiers.length)) {
+          answer.submitted = true;
+        } else {
+          // Only complete answers can enter review, prediction prompts or awards.
+          delete answers[answer.playerId];
+        }
+      }
+    }
+    this.maybeAdvanceFromPeerAnswering(room);
+  }
+
+  private maybeAdvanceFromAuthoring(room: Room, force = false) {
     const round = this.requireRound(room);
     const allSubmitted = room.players.every((player) => round.authoredListsByPlayerId[player.id]);
-    if (!allSubmitted) {
+    if (!force && !allSubmitted) {
       return;
     }
 
     room.phase = "peerAnswering";
-    round.reviewOrder = room.players.map((player) => player.id);
+    round.phaseId = randomUUID();
+    round.reviewOrder = room.players.map(player => player.id).filter(id => round.authoredListsByPlayerId[id]);
     round.currentReviewIndex = 0;
 
     for (const authoredList of Object.values(round.authoredListsByPlayerId)) {
@@ -495,6 +595,9 @@ export class InMemoryGameStore implements GameStore {
       round.answersByAuthorId[authoredList.authorId] = answersByPlayerId;
     }
 
+    for (const player of room.players) {
+      this.startListTimer(room, player.id);
+    }
     this.maybeAdvanceFromPeerAnswering(room);
   }
 
@@ -510,7 +613,7 @@ export class InMemoryGameStore implements GameStore {
 
     if (allSubmitted) {
       round.predictions = createPredictions(room, round);
-      room.phase = room.predictionsPerList ? "predictions" : "review";
+      room.phase = Object.values(round.predictions).some(queue => queue.length > 0) ? "predictions" : "review";
       round.currentReviewIndex = 0;
     }
   }
@@ -564,6 +667,37 @@ export class InMemoryGameStore implements GameStore {
   }
 }
 
+function pendingList(round: NonNullable<Room["round"]>, playerId: string) {
+  return round.reviewOrder.find(id => id !== playerId && !round.answersByAuthorId[id][playerId].submitted);
+}
+
+function getPhaseTimer(room: Room, playerId: string) {
+  const round = room.round;
+  if (!round) {
+    return null;
+  }
+  const sharedDeadline = round.authoringDeadline;
+  if (room.phase === "authoring" && sharedDeadline !== null) {
+    return {
+      id: round.phaseId,
+      serverNow: Date.now(),
+      deadline: sharedDeadline,
+      active: room.players.filter(player => !round.authoredListsByPlayerId[player.id])
+        .map(player => ({ username: player.username, deadline: sharedDeadline }))
+    };
+  }
+  if (room.phase === "peerAnswering" && room.secondsPerList) {
+    return {
+      id: round.phaseId,
+      serverNow: Date.now(),
+      deadline: round.answerDeadlines[playerId] ?? null,
+      active: room.players.filter(player => round.answerDeadlines[player.id] !== undefined)
+        .map(player => ({ username: player.username, deadline: round.answerDeadlines[player.id] }))
+    };
+  }
+  return null;
+}
+
 function serializeSession(room: Room, playerId: string): SessionResponse {
   const currentPlayer = room.players.find((player) => player.id === playerId);
   if (!currentPlayer) {
@@ -606,6 +740,9 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     maxPlayers: room.maxPlayers,
     phase: room.phase,
     predictionsPerList: room.predictionsPerList,
+    authoringSeconds: room.authoringSeconds,
+    secondsPerList: room.secondsPerList,
+    timer: getPhaseTimer(room, playerId),
     canStart: room.phase === "lobby" && currentPlayer.isHost && room.players.length >= 2,
     canAdvanceReview: room.phase === "review" && currentPlayer.isHost,
     hostConnected: room.players.some((player) => player.id === room.hostPlayerId && player.connected),
@@ -647,9 +784,8 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
   }
 
   if (room.phase === "peerAnswering") {
-    const peerAuthorIds = room.players.map((player) => player.id).filter((candidateId) => candidateId !== playerId);
-    const currentAuthorId =
-      peerAuthorIds.find((authorId) => !round.answersByAuthorId[authorId]?.[playerId]?.submitted) ?? null;
+    const peerAuthorIds = round.reviewOrder.filter(id => id !== playerId);
+    const currentAuthorId = pendingList(round, playerId) ?? null;
     const currentList = currentAuthorId ? round.authoredListsByPlayerId[currentAuthorId] : null;
     const currentAnswer = currentAuthorId ? round.answersByAuthorId[currentAuthorId]?.[playerId] ?? null : null;
     const completedCount = peerAuthorIds.filter((authorId) => round.answersByAuthorId[authorId]?.[playerId]?.submitted).length;
@@ -741,7 +877,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
           options: [...currentList.options]
         },
         answerOptions,
-        editablePlayerId: playerId
+        editablePlayerId: round.answersByAuthorId[currentAuthorId][playerId] ? playerId : ""
       }
     };
   }
@@ -757,7 +893,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     view: {
       kind: "awards",
       predictions: predictionResults(round.predictions[playerId]),
-      predictionScore: room.predictionsPerList
+      predictionScore: round.predictions[playerId].length
         ? scorePredictions(currentPlayer.username, round.predictions[playerId])
         : null,
       awards: round.awards ?? computeAwards(room)

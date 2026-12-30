@@ -1227,3 +1227,70 @@ button.option-chip {
     justify-content: flex-end;
   }
 }
+
+.timer-settings,
+.timer-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+}
+
+.phase-clock {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #29211b;
+  border: 1px solid #715332;
+  border-radius: 16px;
+  padding: 12px 16px;
+  box-shadow: 0 4px 12px #0004;
+}
+
+.clock-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: #ffdb83;
+}
+
+.clock-line [role="timer"] {
+  line-height: 1.2;
+  font-weight: 700;
+  font-size: 1.45rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-warning {
+  color: #ff9982;
+}
+
+.timer-controls {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.timer-actions {
+  grid-template-columns: 1fr auto;
+  align-items: stretch;
+}
+
+.timer-actions button {
+  padding: 9px;
+  min-height: 44px;
+}
+
+@media (max-width: 560px) {
+  .timer-settings,
+  .timer-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .phase-clock {
+    padding: 10px 12px;
+    font-size: .93rem;
+  }
+}

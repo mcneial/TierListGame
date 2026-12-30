@@ -107,11 +107,21 @@ export interface AwardsPayload {
   }>;
 }
 
+export interface PhaseTimer {
+  id: string;
+  serverNow: number;
+  deadline: number | null;
+  active: { username: string; deadline: number }[];
+}
+
 export interface SessionResponse {
   room: {
     code: string;
     maxPlayers: number;
     predictionsPerList: number;
+    authoringSeconds: number;
+    secondsPerList: number;
+    timer: PhaseTimer | null;
     phase: RoomPhase;
     canStart: boolean;
     canAdvanceReview: boolean;

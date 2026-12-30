@@ -57,8 +57,11 @@ export function computeAwards(room: Room): AwardsPayload {
 
   const playersById = new Map(room.players.map((player) => [player.id, player]));
   const listEntries = Object.values(room.round.authoredListsByPlayerId);
+  const ratedLists = listEntries.filter(list =>
+    Object.values(room.round!.answersByAuthorId[list.authorId]).some(answer => answer.playerId !== list.authorId)
+  );
 
-  const likedCandidates = listEntries.map((list) => {
+  const likedCandidates = ratedLists.map((list) => {
     const author = playersById.get(list.authorId)!;
     return {
       authorId: author.id,
@@ -68,7 +71,7 @@ export function computeAwards(room: Room): AwardsPayload {
     };
   });
 
-  const controversyCandidates = listEntries.map((list) => {
+  const controversyCandidates = ratedLists.map((list) => {
     const author = playersById.get(list.authorId)!;
     return {
       authorId: author.id,
@@ -103,6 +106,9 @@ export function computeAwards(room: Room): AwardsPayload {
         }
       }
 
+      if (!distances.length) {
+        continue;
+      }
       pairDifferences.push({
         playerAId: playerA.id,
         playerAUsername: playerA.username,

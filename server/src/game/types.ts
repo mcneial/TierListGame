@@ -1,6 +1,6 @@
 export const DEFAULT_TIERS = ["S", "A", "B", "C", "D", "F"] as const;
 export const ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-export const MAX_ROOM_PLAYERS = 16;
+export const MAX_ROOM_PLAYERS = 20;
 export const MIN_ROOM_PLAYERS = 2;
 export const MAX_USERNAME_LENGTH = 20;
 export const MAX_TIER_NAME_LENGTH = 64;
@@ -56,6 +56,9 @@ export interface Prediction extends PredictionPrompt {
 }
 
 export interface RoundState {
+  phaseId: string;
+  authoringDeadline: number | null;
+  answerDeadlines: Record<string, number>;
   predictions: Record<string, Prediction[]>;
   draftsByPlayerId: Record<string, AuthoringDraft>;
   authoredListsByPlayerId: Record<string, AuthoredTierList>;
@@ -71,6 +74,8 @@ export interface Room {
   hostPlayerId: string;
   maxPlayers: number;
   predictionsPerList: number;
+  authoringSeconds: number;
+  secondsPerList: number;
   phase: RoomPhase;
   players: Player[];
   round: RoundState | null;
@@ -161,11 +166,21 @@ export interface SerializedAnswerView {
   starRating: number | null;
 }
 
+export interface PhaseTimer {
+  id: string;
+  serverNow: number;
+  deadline: number | null;
+  active: { username: string; deadline: number }[];
+}
+
 export interface SessionResponse {
   room: {
     code: string;
     maxPlayers: number;
     predictionsPerList: number;
+    authoringSeconds: number;
+    secondsPerList: number;
+    timer: PhaseTimer | null;
     phase: RoomPhase;
     canStart: boolean;
     canAdvanceReview: boolean;

@@ -28,7 +28,16 @@ export const predictionSchema = z.object({
   tier: z.number().int().nonnegative()
 });
 
+export const timerActionSchema = z.object({
+  phaseId: z.string().uuid(),
+  action: z.enum(["extend", "end"])
+});
+
+const timerSeconds = z.number().int().min(0).max(3600).default(0);
+
 export const createRoomSchema = z.object({
+  authoringSeconds: timerSeconds,
+  secondsPerList: timerSeconds,
   predictionsPerList: z.number().int().min(0).max(5).default(1),
   username: trimmedString(MAX_USERNAME_LENGTH, "Username"),
   maxPlayers: z
