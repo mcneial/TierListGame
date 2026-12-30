@@ -116,6 +116,7 @@ export interface SessionResponse {
       }
     | {
         kind: "review";
+        reviewId: string;
         reviewIndex: number;
         totalReviews: number;
         currentList: TierListSummary;

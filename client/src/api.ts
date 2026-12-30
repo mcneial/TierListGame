@@ -113,10 +113,10 @@ export async function submitPeerAnswer(
   );
 }
 
-export async function saveReviewAnswer(session: StoredSession, payload: Pick<AnswerView, "placements" | "starRating">) {
+export async function saveReviewAnswer(session: StoredSession, reviewId: string, payload: Pick<AnswerView, "placements" | "starRating">) {
   return request<{ ok: true }>(
     `/api/rooms/${session.roomCode}/review/current-answer`,
-    { method: "PUT", body: JSON.stringify(payload) },
+    { method: "PUT", body: JSON.stringify({ ...payload, reviewId }) },
     session.playerToken
   );
 }

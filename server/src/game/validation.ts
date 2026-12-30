@@ -94,6 +94,8 @@ export const answerSchema = z.object({
   starRating: z.number().int().min(1).max(5).nullable()
 });
 
+export const reviewAnswerSchema = answerSchema.extend({ reviewId: z.string().uuid() });
+
 export function createInitialDraft() {
   const tiers = [...DEFAULT_TIERS];
   return {

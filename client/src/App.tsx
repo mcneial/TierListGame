@@ -62,9 +62,39 @@ function formatPhaseLabel(phase: SessionResponse["room"]["phase"]) {
   }
 }
 
-function useDebouncedEffect(effect: () => void, delay: number, deps: unknown[]) {
+function useAutosave(
+  dirty: { current: symbol | null },
+  save: () => Promise<unknown> | undefined,
+  onError: (message: string) => void,
+  deps: unknown[]
+) {
+  const pending = useRef(Promise.resolve());
   useEffect(() => {
-    const timeout = window.setTimeout(effect, delay);
+    const edit = dirty.current;
+    if (!edit) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      // Finish older writes first and skip edits superseded while waiting.
+      pending.current = pending.current.then(async () => {
+        if (dirty.current !== edit) {
+          return;
+        }
+        try {
+          const request = save();
+          if (request) {
+            await request;
+            if (dirty.current === edit) {
+              dirty.current = null;
+            }
+          }
+        } catch (error) {
+          if (dirty.current === edit) {
+            onError(error instanceof ApiError ? error.message : "Could not save your edits.");
+          }
+        }
+      });
+    }, 500);
     return () => window.clearTimeout(timeout);
   }, deps);
 }
@@ -261,14 +291,14 @@ function AppContent() {
     starRating: null
   });
   const socketRef = useRef<Socket | null>(null);
-  const authoringDirtyRef = useRef(false);
-  const peerDirtyRef = useRef(false);
-  const reviewDirtyRef = useRef(false);
+  const authoringDirtyRef = useRef<symbol | null>(null);
+  const peerDirtyRef = useRef<symbol | null>(null);
+  const reviewDirtyRef = useRef<symbol | null>(null);
   const activePeerAuthorIdRef = useRef<string | null>(null);
   const activeReviewAuthorIdRef = useRef<string | null>(null);
 
   const updateAuthoringDraft = (updater: (draft: AuthoringDraft) => AuthoringDraft) => {
-    authoringDirtyRef.current = true;
+    authoringDirtyRef.current = Symbol();
     setAuthoringDraft((currentDraft) => ({
       ...updater(currentDraft),
       updatedAt: Date.now()
@@ -278,31 +308,42 @@ function AppContent() {
   const updatePeerAnswerDraft = (
     updater: (draft: Pick<AnswerView, "placements" | "starRating">) => Pick<AnswerView, "placements" | "starRating">
   ) => {
-    peerDirtyRef.current = true;
+    peerDirtyRef.current = Symbol();
     setPeerAnswerDraft((currentDraft) => updater(currentDraft));
   };
 
   const updateReviewAnswerDraft = (
     updater: (draft: Pick<AnswerView, "placements" | "starRating">) => Pick<AnswerView, "placements" | "starRating">
   ) => {
-    reviewDirtyRef.current = true;
+    reviewDirtyRef.current = Symbol();
     setReviewAnswerDraft((currentDraft) => updater(currentDraft));
   };
 
+  const refreshSequence = useRef(0);
   const refreshSession = async (candidate = session) => {
     if (!candidate) {
       setSessionData(null);
       return;
     }
 
+    const requestId = ++refreshSequence.current;
     try {
       const nextSession = await getSession(candidate);
+      if (requestId !== refreshSequence.current) {
+        return;
+      }
       setSessionData(nextSession);
       setError(null);
     } catch (caughtError) {
-      clearStoredSession();
-      setSession(null);
-      setSessionData(null);
+      if (requestId !== refreshSequence.current) {
+        return;
+      }
+      if (caughtError instanceof ApiError &&
+          (caughtError.code === "PLAYER_SESSION_NOT_FOUND" || caughtError.code === "ROOM_NOT_FOUND")) {
+        clearStoredSession();
+        setSession(null);
+        setSessionData(null);
+      }
       if (caughtError instanceof ApiError) {
         setError(caughtError.message);
       } else {
@@ -356,6 +397,7 @@ function AppContent() {
   useEffect(() => {
     if (sessionData?.view.kind === "authoring") {
       if (!authoringDirtyRef.current || sessionData.view.submitted) {
+        authoringDirtyRef.current = null;
         setAuthoringDraft(sessionData.view.draft);
       }
     }
@@ -366,7 +408,7 @@ function AppContent() {
       const authorId = sessionData.view.currentList?.authorId ?? null;
       if (authorId !== activePeerAuthorIdRef.current) {
         activePeerAuthorIdRef.current = authorId;
-        peerDirtyRef.current = false;
+        peerDirtyRef.current = null;
         setPeerAnswerDraft({
           placements: [...sessionData.view.answer.placements],
           starRating: sessionData.view.answer.starRating
@@ -388,7 +430,7 @@ function AppContent() {
         const authorId = reviewView.currentList.authorId;
         if (authorId !== activeReviewAuthorIdRef.current) {
           activeReviewAuthorIdRef.current = authorId;
-          reviewDirtyRef.current = false;
+          reviewDirtyRef.current = null;
           setReviewAnswerDraft({
             placements: [...mine.placements],
             starRating: mine.starRating
@@ -404,68 +446,32 @@ function AppContent() {
     }
   }, [sessionData]);
 
-  useDebouncedEffect(
-    () => {
-      if (!session || !sessionData || sessionData.view.kind !== "authoring" || sessionData.view.submitted) {
-        return;
-      }
+  const view = sessionData?.view;
+  const canEditList = view?.kind === "authoring" && !view.submitted;
+  const peerAuthorId = view?.kind === "peerAnswering" ? view.currentList?.authorId : null;
+  const reviewId = view?.kind === "review" ? view.reviewId : null;
 
-      const draftForAutosave = serializeDraftForAutosave(authoringDraft);
-      if (draftForAutosave.options.length === 0 || draftForAutosave.tiers.length < 2) {
-        return;
-      }
+  useAutosave(authoringDirtyRef, () => {
+    if (!session || !canEditList) {
+      return;
+    }
+    const draft = serializeDraftForAutosave(authoringDraft);
+    if (draft.options.length && draft.tiers.length >= 2) {
+      return saveOwnDraft(session, draft);
+    }
+  }, setError, [authoringDraft, session, canEditList]);
 
-      void saveOwnDraft(session, draftForAutosave)
-        .then(() => {
-          authoringDirtyRef.current = false;
-        })
-        .catch((caughtError) => {
-          if (caughtError instanceof ApiError) {
-            setError(caughtError.message);
-          }
-        });
-    },
-    600,
-    [authoringDraft, session, sessionData]
-  );
+  useAutosave(peerDirtyRef, () => {
+    if (session && peerAuthorId) {
+      return savePeerAnswer(session, peerAuthorId, peerAnswerDraft);
+    }
+  }, setError, [peerAnswerDraft, session, peerAuthorId]);
 
-  useDebouncedEffect(
-    () => {
-      if (!session || !sessionData || sessionData.view.kind !== "peerAnswering" || !sessionData.view.currentList) {
-        return;
-      }
-      void savePeerAnswer(session, sessionData.view.currentList.authorId, peerAnswerDraft)
-        .then(() => {
-          peerDirtyRef.current = false;
-        })
-        .catch((caughtError) => {
-          if (caughtError instanceof ApiError) {
-            setError(caughtError.message);
-          }
-        });
-    },
-    500,
-    [peerAnswerDraft, session, sessionData]
-  );
-
-  useDebouncedEffect(
-    () => {
-      if (!session || !sessionData || sessionData.view.kind !== "review") {
-        return;
-      }
-      void saveReviewAnswer(session, reviewAnswerDraft)
-        .then(() => {
-          reviewDirtyRef.current = false;
-        })
-        .catch((caughtError) => {
-          if (caughtError instanceof ApiError) {
-            setError(caughtError.message);
-          }
-        });
-    },
-    500,
-    [reviewAnswerDraft, session, sessionData]
-  );
+  useAutosave(reviewDirtyRef, () => {
+    if (session && reviewId) {
+      return saveReviewAnswer(session, reviewId, reviewAnswerDraft);
+    }
+  }, setError, [reviewAnswerDraft, session, reviewId]);
 
   const persistNewSession = async (nextSession: StoredSession) => {
     saveStoredSession(nextSession);
@@ -529,10 +535,11 @@ function AppContent() {
   };
 
   const signOut = () => {
+    refreshSequence.current += 1;
     clearStoredSession();
-    authoringDirtyRef.current = false;
-    peerDirtyRef.current = false;
-    reviewDirtyRef.current = false;
+    authoringDirtyRef.current = null;
+    peerDirtyRef.current = null;
+    reviewDirtyRef.current = null;
     activePeerAuthorIdRef.current = null;
     activeReviewAuthorIdRef.current = null;
     setSession(null);
@@ -553,6 +560,16 @@ function AppContent() {
 
   if (loading) {
     return <div className="shell loading-shell">Reconnecting to your room...</div>;
+  }
+
+  if (session && !sessionData) {
+    return (
+      <main className="shell loading-shell">
+        <p>{error ?? "Reconnecting to your room..."}</p>
+        <button type="button" onClick={() => void refreshSession(session)}>Retry</button>
+        <button type="button" onClick={signOut}>Leave room</button>
+      </main>
+    );
   }
 
   if (!session || !sessionData) {

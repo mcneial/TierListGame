@@ -54,6 +54,7 @@ export interface RoundState {
   draftsByPlayerId: Record<string, AuthoringDraft>;
   authoredListsByPlayerId: Record<string, AuthoredTierList>;
   answersByAuthorId: Record<string, Record<string, Answer>>;
+  reviewId: string;
   reviewOrder: string[];
   currentReviewIndex: number;
   awards?: AwardsPayload;
@@ -162,6 +163,7 @@ export interface SessionResponse {
       }
     | {
         kind: "review";
+        reviewId: string;
         reviewIndex: number;
         totalReviews: number;
         currentList: SerializedTierList;

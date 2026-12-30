@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { InMemoryGameStore } from "./store.js";
 
 function createStartedRoom() {
@@ -51,6 +51,28 @@ describe("InMemoryGameStore", () => {
     expect(room.phase).toBe("authoring");
   });
 
+  test("expires abandoned rooms and gives reconnecting players a fresh grace period", () => {
+    vi.useFakeTimers();
+    try {
+      const store = new InMemoryGameStore();
+      const host = store.createRoom("Host", 4);
+      const code = host.room.code;
+      const grace = 30 * 60 * 1000;
+      vi.advanceTimersByTime(grace - 1);
+      store.subscribePlayer(code, host.playerToken!, "first");
+      vi.advanceTimersByTime(grace);
+      store.disconnectSocket("first");
+      vi.advanceTimersByTime(grace - 1);
+      store.subscribePlayer(code, host.playerToken!, "second");
+      vi.advanceTimersByTime(grace);
+      store.disconnectSocket("second");
+      vi.advanceTimersByTime(grace);
+      expect(() => store.getSession(code, host.playerToken!)).toThrow("Room not found");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("supports rejoining a disconnected player by username", () => {
     const store = new InMemoryGameStore();
     const host = store.createRoom("Host", 4);
@@ -96,18 +118,29 @@ describe("InMemoryGameStore", () => {
       const currentAuthorId = currentSession.view.currentList.authorId;
 
       store.saveReviewAnswer(host.room.code, host.playerToken!, {
+        reviewId: currentSession.view.reviewId,
         placements: [0, 1, 2],
         starRating: host.room.players[0].id === currentAuthorId ? null : 4
       });
       store.saveReviewAnswer(host.room.code, second.playerToken!, {
+        reviewId: currentSession.view.reviewId,
         placements: [0, 1, 2],
         starRating: second.room.players[1].id === currentAuthorId ? null : 4
       });
       store.saveReviewAnswer(host.room.code, third.playerToken!, {
+        reviewId: currentSession.view.reviewId,
         placements: [0, 1, 2],
         starRating: third.room.players[2].id === currentAuthorId ? null : 5
       });
       store.advanceReview(host.room.code, host.playerToken!);
+      if (index === 0) {
+        const reviewId = currentSession.view.reviewId;
+        expect(() => store.saveReviewAnswer(host.room.code, host.playerToken!, {
+          reviewId,
+          placements: [2, 2, 2],
+          starRating: 1
+        })).toThrow("Review has moved on");
+      }
     }
 
     const session = store.getSession(host.room.code, host.playerToken!);

@@ -10,6 +10,7 @@ import { env } from "./env.js";
 import { InMemoryGameStore, isHttpError, type GameStore } from "./game/store.js";
 import {
   answerSchema,
+  reviewAnswerSchema,
   createRoomSchema,
   hostAuthorizationSchema,
   joinRoomSchema,
@@ -187,7 +188,7 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
 
   app.put("/api/rooms/:code/review/current-answer", (request, response, next) => {
     try {
-      const payload = answerSchema.parse(request.body);
+      const payload = reviewAnswerSchema.parse(request.body);
       const room = store.saveReviewAnswer(request.params.code, getPlayerToken(request), payload);
       notifyRoomUpdated(room.code, "review:updated");
       response.json({ ok: true });

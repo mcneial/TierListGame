@@ -17,6 +17,7 @@ function createRoomForScoring(): Room {
     round: {
       draftsByPlayerId: {},
       reviewOrder: ["a", "b"],
+      reviewId: "review",
       currentReviewIndex: 1,
       authoredListsByPlayerId: {
         a: {

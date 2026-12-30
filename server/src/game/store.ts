@@ -26,7 +26,7 @@ export interface GameStore {
   startGame(code: string, playerToken: string): Room;
   saveOwnList(code: string, playerToken: string, draft: TierListInput, submit: boolean): Room;
   savePeerAnswer(code: string, playerToken: string, authorId: string, input: AnswerInput, submit: boolean): Room;
-  saveReviewAnswer(code: string, playerToken: string, input: AnswerInput): Room;
+  saveReviewAnswer(code: string, playerToken: string, input: AnswerInput & { reviewId: string }): Room;
   advanceReview(code: string, playerToken: string): Room;
   playAgain(code: string, playerToken: string): Room;
 }
@@ -63,8 +63,28 @@ function cloneDraftWithTimestamps(draft: AuthoringDraft): AuthoringDraft {
   };
 }
 
+const EMPTY_ROOM_TTL = 30 * 60 * 1000;
+
 export class InMemoryGameStore implements GameStore {
   private readonly roomsByCode = new Map<string, Room>();
+
+  private readonly roomsBySocket = new Map<string, Room>();
+  private readonly expiryTimers = new Map<Room, NodeJS.Timeout>();
+
+  private updateExpiry(room: Room) {
+    clearTimeout(this.expiryTimers.get(room));
+    this.expiryTimers.delete(room);
+    if (room.players.some((player) => player.socketId)) {
+      return;
+    }
+
+    // Also cover rooms created over HTTP where no socket ever connects.
+    const timer = setTimeout(() => {
+      this.roomsByCode.delete(room.code);
+      this.expiryTimers.delete(room);
+    }, EMPTY_ROOM_TTL);
+    this.expiryTimers.set(room, timer.unref());
+  }
 
   createRoom(hostUsername: string, maxPlayers: number): RoomMutationResult {
     if (maxPlayers < MIN_ROOM_PLAYERS || maxPlayers > MAX_ROOM_PLAYERS) {
@@ -94,6 +114,7 @@ export class InMemoryGameStore implements GameStore {
     };
 
     this.roomsByCode.set(code, room);
+    this.updateExpiry(room);
     return { room, playerToken };
   }
 
@@ -134,6 +155,7 @@ export class InMemoryGameStore implements GameStore {
       room.round.draftsByPlayerId[playerId] = createInitialDraft();
     }
 
+    this.updateExpiry(room);
     return { room, playerToken };
   }
 
@@ -155,27 +177,37 @@ export class InMemoryGameStore implements GameStore {
     player.connected = true;
     player.playerToken = randomUUID();
     player.socketId = undefined;
+    this.updateExpiry(room);
     return { room, playerToken: player.playerToken };
   }
 
   subscribePlayer(code: string, playerToken: string, socketId: string) {
     const room = this.requirePlayerRoom(code, playerToken);
     const player = this.requirePlayer(room, playerToken);
+    if (player.socketId) {
+      this.roomsBySocket.delete(player.socketId);
+    }
+    this.disconnectSocket(socketId);
     player.connected = true;
     player.socketId = socketId;
+    this.roomsBySocket.set(socketId, room);
+    this.updateExpiry(room);
     return room;
   }
 
   disconnectSocket(socketId: string) {
-    for (const room of this.roomsByCode.values()) {
-      const player = room.players.find((candidate) => candidate.socketId === socketId);
-      if (player) {
-        player.connected = false;
-        player.socketId = undefined;
-        return room;
-      }
+    const room = this.roomsBySocket.get(socketId);
+    if (!room) {
+      return null;
     }
-    return null;
+    this.roomsBySocket.delete(socketId);
+    const player = room.players.find((candidate) => candidate.socketId === socketId);
+    if (player) {
+      player.connected = false;
+      player.socketId = undefined;
+    }
+    this.updateExpiry(room);
+    return room;
   }
 
   getSession(code: string, playerToken: string): SessionResponse {
@@ -202,6 +234,7 @@ export class InMemoryGameStore implements GameStore {
       draftsByPlayerId: Object.fromEntries(room.players.map((candidate) => [candidate.id, createInitialDraft()])),
       authoredListsByPlayerId: {},
       answersByAuthorId: {},
+      reviewId: randomUUID(),
       reviewOrder: [],
       currentReviewIndex: 0
     };
@@ -216,6 +249,10 @@ export class InMemoryGameStore implements GameStore {
 
     if (room.phase !== "authoring") {
       throw createError(400, "NOT_AUTHORING", "The room is not in the authoring phase.");
+    }
+
+    if (!submit && round.authoredListsByPlayerId[player.id]) {
+      return room;
     }
 
     const validated = submit ? tierListSchema.parse(draftInput) : tierListDraftSchema.parse(draftInput);
@@ -281,6 +318,9 @@ export class InMemoryGameStore implements GameStore {
     }
 
     const answer = round.answersByAuthorId[authorId]?.[player.id];
+    if (answer?.submitted && !submit) {
+      return room;
+    }
     if (!answer) {
       throw createError(404, "ANSWER_NOT_FOUND", "No answer slot exists for that player.");
     }
@@ -308,7 +348,7 @@ export class InMemoryGameStore implements GameStore {
     return room;
   }
 
-  saveReviewAnswer(code: string, playerToken: string, input: AnswerInput) {
+  saveReviewAnswer(code: string, playerToken: string, input: AnswerInput & { reviewId: string }) {
     const room = this.requirePlayerRoom(code, playerToken);
     const player = this.requirePlayer(room, playerToken);
     const round = this.requireRound(room);
@@ -317,6 +357,9 @@ export class InMemoryGameStore implements GameStore {
       throw createError(400, "NOT_REVIEWING", "The room is not in review.");
     }
 
+    if (input.reviewId !== round.reviewId) {
+      throw createError(409, "STALE_REVIEW", "Review has moved on. Your edit was not saved.");
+    }
     const currentAuthorId = round.reviewOrder[round.currentReviewIndex];
     const authoredList = round.authoredListsByPlayerId[currentAuthorId];
     const answer = round.answersByAuthorId[currentAuthorId]?.[player.id];
@@ -370,6 +413,7 @@ export class InMemoryGameStore implements GameStore {
       round.awards = computeAwards(room);
     } else {
       round.currentReviewIndex += 1;
+      round.reviewId = randomUUID();
     }
     return room;
   }
@@ -637,6 +681,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
       players: playerSummaries,
       view: {
         kind: "review",
+        reviewId: round.reviewId,
         reviewIndex: round.currentReviewIndex,
         totalReviews: round.reviewOrder.length,
         currentList: {
