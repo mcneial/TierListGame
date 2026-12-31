@@ -1441,3 +1441,72 @@ button.option-chip {
   font-size: 1.1rem;
   font-style: italic;
 }
+
+.key-results {
+  width: min(100%, 820px);
+  justify-self: center;
+}
+
+.key-results table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.key-results caption,
+.key-results th,
+.key-results td {
+  text-align: center;
+  padding: 12px 4px;
+  border-bottom: 1px solid #ffe8bb24;
+}
+
+.key-results caption {
+  text-align: left;
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.key-results th:first-child {
+  text-align: left;
+  width: 34%;
+}
+
+.key-results caption,
+.key-results thead,
+.key-summary strong {
+  font-weight: 700;
+  color: #ffda78;
+}
+
+.key-results .exact {
+  color: #9ee893;
+}
+
+.key-summary {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  background: #ffbd5310;
+  border-radius: 12px;
+}
+
+@media (max-width: 560px) {
+  .key-results table,
+  .key-summary {
+    font-size: .85rem;
+  }
+
+  .key-results th:first-child {
+    width: 29%;
+  }
+}
+
+.end-guessing {
+  margin-top: 16px;
+}

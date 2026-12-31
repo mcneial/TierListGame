@@ -1,3 +1,4 @@
+import { AnswerKeyLobby, AnswerKeyResults, endGuessingMessage } from "./AnswerKey";
 import { Suggestions } from "./Suggestions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
@@ -15,6 +16,7 @@ import {
   saveReviewAnswer,
   saveTelephone,
   type TelephoneDraft,
+  setAnswerKeyRoles,
   startGame,
   submitConcepts,
   submitPrediction,
@@ -56,6 +58,8 @@ function formatPhaseLabel(phase: SessionResponse["room"]["phase"]) {
       return "Blind ranking";
     case "titling":
       return "Title writing";
+    case "judging":
+      return "Judging";
     case "authoring":
       return "Authoring";
     case "peerAnswering":
@@ -732,16 +736,25 @@ function AppContent() {
                     <option value="classic">Classic</option>
                     <option value="chaos">Chaos Mode</option>
                     <option value="telephone">Telephone</option>
+                    <option value="answerKey">Answer Key</option>
                   </select>
                   <small>
                     {gameMode === "telephone"
                       ? "3+ players. Write the items, rank someone else’s list blind, then give a third list a funny title."
                       : gameMode === "chaos"
                         ? "Everyone contributes at least 5 distinct ideas, then gets 5–10 random items to name and rank. The creation timer starts after the draw."
-                        : "Each player writes and ranks their own list."}
+                        : gameMode === "answerKey"
+                          ? "Pick a judge and an optional separate list creator in the lobby. Everyone else guesses the judge’s rankings."
+                          : "Each player writes and ranks their own list."}
                   </small>
                 </label>
-                {gameMode !== "telephone" && (
+                {gameMode === "answerKey" && (
+                  <>
+                    <TimerSetting label="Guessing timer" seconds={secondsPerList} onChange={setSecondsPerList} />
+                    <small>All guessers start together. At zero, play continues until everyone submits or the host ends guessing.</small>
+                  </>
+                )}
+                {gameMode !== "telephone" && gameMode !== "answerKey" && (
                   <>
                     <div className="timer-settings">
                       <TimerSetting label="Creation timer" seconds={authoringSeconds} onChange={setAuthoringSeconds} />
@@ -812,6 +825,14 @@ function AppContent() {
   const phaseTimer = sessionData.room.timer;
   const chaos = sessionData.room.gameMode === "chaos";
   const telephone = sessionData.room.gameMode === "telephone";
+  const onlineCount = sessionData.players.filter(player => player.connected).length;
+  const roles = sessionData.room.answerKey;
+  const judge = roles && sessionData.players.find(player => player.id === roles.judgeId);
+  const creator = roles?.creatorId ? sessionData.players.find(player => player.id === roles.creatorId) : judge;
+  const judging = sessionData.room.phase === "judging";
+  const creatingOnly = roles && !judging && creator?.id !== judge?.id;
+  const guessing = roles && view?.kind === "peerAnswering";
+  const submittedGuesses = sessionData.players.filter(player => player.peerSubmittedCount > 0).length;
   const tierEditor = canEditList && (
     <div className="subpanel">
       <div className="subpanel-header">
@@ -881,7 +902,7 @@ function AppContent() {
         </div>
         <div className="topbar-actions room-topbar-actions">
           <div className="room-status-pills">
-            <span className="pill">{telephone && view?.kind === "concepts" ? "Write items" : formatPhaseLabel(sessionData.room.phase)}</span>
+            <span className="pill">{guessing ? "Guessing" : telephone && view?.kind === "concepts" ? "Write items" : formatPhaseLabel(sessionData.room.phase)}</span>
             {sessionData.view.kind !== "lobby" && <span className="pill room-code-pill">Room {sessionData.room.code}</span>}
           </div>
           <button type="button" className="ghost-button" onClick={signOut}>
@@ -903,7 +924,10 @@ function AppContent() {
               <p>Everyone adds at least 5 distinct ideas to a shared pool. You’ll get 5–10 random items to turn into a tier list.</p>
             </div>
           )}
-          {telephone ? (
+          {roles ? (
+            <AnswerKeyLobby roles={roles} players={sessionData.players} host={sessionData.currentPlayer.isHost}
+              busy={actionBusy} onChange={next => runRoomAction(() => setAnswerKeyRoles(session, next), "answerKey:roles")} />
+          ) : telephone ? (
             <div className="chaos-info">
               <h3>Telephone · 3+ players</h3>
               <p>Write at least 5 items. Someone else ranks them blind, then a third player writes the title. Everyone gets a turn at each role.</p>
@@ -934,14 +958,16 @@ function AppContent() {
           ) : (
             <p>{telephone && sessionData.players.length < 3
               ? "Telephone needs at least 3 players."
-              : sessionData.players.length < 2 ? "Invite one more player to start." : "Waiting for the host to start."}</p>
+              : (roles ? onlineCount : sessionData.players.length) < 2 ? "Invite one more player to start."
+              : roles && sessionData.currentPlayer.isHost ? "Choose a connected judge and list creator to start."
+              : "Waiting for the host to start."}</p>
           )}
         </section>
       )}
 
       <details className="panel roster" key={sessionData.room.phase} open={sessionData.view.kind === "lobby"}>
         <summary>
-          Players · {sessionData.players.filter(player => player.connected).length} online
+          Players · {onlineCount} online
           {sessionData.view.kind === "lobby" && ` · ${sessionData.room.maxPlayers} seats`}
         </summary>
         <div className="player-grid">
@@ -953,11 +979,14 @@ function AppContent() {
                 {player.isHost && <span className="pill accent">Host</span>}
               </div>
               {!player.connected && <p>Offline</p>}
+              {player.id === judge?.id && <p>Judge{judge.id === creator?.id && " · List creator"}</p>}
+              {player.id === creator?.id && player.id !== judge?.id && <p>List creator</p>}
+              {guessing && player.id !== judge?.id && <p>{player.peerSubmittedCount ? "Submitted" : "Guessing"}</p>}
               {sessionData.view.kind === "concepts" && <p>{player.ideasReady ? "Ready" : "Adding ideas"}</p>}
               {player.telephoneReady !== undefined && (
                 <p>{player.telephoneReady ? "Ready" : view?.kind === "ranking" ? "Ranking" : "Writing a title"}</p>
               )}
-              {!telephone && sessionData.view.kind !== "lobby" && sessionData.view.kind !== "concepts" && (
+              {!roles && !telephone && sessionData.view.kind !== "lobby" && sessionData.view.kind !== "concepts" && (
                 <div className="player-card-stats">
                   <p>Own list: {player.selfSubmitted ? "Submitted" : "Not submitted"}</p>
                   <p>Peer answers: {player.peerSubmittedCount}/{player.peerTotalCount}</p>
@@ -1005,10 +1034,29 @@ function AppContent() {
         />
       )}
 
+      {view?.kind === "answerKeyWaiting" && (
+        <section className="panel stack">
+          <p className="eyebrow">Answer Key</p>
+          <h2>{judging ? `${judge?.username} is ranking the list` : `${creator?.username} is creating the list`}</h2>
+          <p>{sessionData.currentPlayer.id === judge?.id
+            ? "You’re the judge. Once the list is ready, rank it privately with your honest opinions."
+            : `Once ${judge?.username} locks in their rankings, guess where they put every item. Faster submissions break ties.`}</p>
+        </section>
+      )}
+
+      {view?.kind === "answerKeyResults" && judge && creator && (
+        <AnswerKeyResults view={view} judge={judge.username} creator={creator.username}
+          playerId={sessionData.currentPlayer.id} awards={sessionData.room.phase === "awards"}
+          host={sessionData.currentPlayer.isHost} busy={actionBusy}
+          onAdvance={() => runRoomAction(() => advanceReview(session), "review:advanced")}
+          onReplay={confirmReplay} />
+      )}
+
       {phaseTimer && (
         <PhaseClock
           key={phaseTimer.id}
           timer={phaseTimer}
+          guessing={Boolean(guessing)}
           creating={sessionData.view.kind === "authoring"}
           finished={sessionData.view.kind === "authoring" ? sessionData.view.submitted : !currentPeerList}
           host={sessionData.currentPlayer.isHost}
@@ -1024,10 +1072,17 @@ function AppContent() {
         <section className="content-grid">
           <section className="panel">
             <div className="panel-header">
-              <h2>{chaos ? "Name and rank your draw" : "Build your tier list"}</h2>
-              <p className="hint">
-                {sessionData.view.readyCount}/{sessionData.view.totalCount} players have submitted.
-              </p>
+              <h2>{roles ? creatingOnly ? "Create the list" : "Set the answer key"
+                : chaos ? "Name and rank your draw" : "Build your tier list"}</h2>
+              {roles ? (
+                <p className="hint">{creatingOnly
+                  ? `Write the title, tiers, and items. ${judge?.username} will rank them, then you’ll get to guess.`
+                  : "You’re the judge. Rank every item honestly so your friends can try to read your mind."}</p>
+              ) : (
+                <p className="hint">
+                  {sessionData.view.readyCount}/{sessionData.view.totalCount} players have submitted.
+                </p>
+              )}
             </div>
 
             {sessionData.view.submitted ? (
@@ -1046,102 +1101,106 @@ function AppContent() {
                     <p>Choose a theme that fits these items. Give the list a title and rank each one below.</p>
                   </div>
                 )}
-                <label className="field">
-                  <span>Tier list title</span>
-                  <input
-                    placeholder={chaos ? "What are you ranking them by?" : undefined}
-                    value={authoringDraft.title}
-                    onChange={(event) => updateAuthoringDraft((draft) => ({ ...draft, title: event.target.value }))}
-                    maxLength={80}
-                  />
-                </label>
+                {!judging && (
+                  <>
+                    <label className="field">
+                      <span>Tier list title</span>
+                      <input
+                        placeholder={chaos ? "What are you ranking them by?" : undefined}
+                        value={authoringDraft.title}
+                        onChange={(event) => updateAuthoringDraft((draft) => ({ ...draft, title: event.target.value }))}
+                        maxLength={80}
+                      />
+                    </label>
 
-                {sessionData.aiEnabled && (
-                  <Suggestions session={session} kind="title" options={authoringDraft.options}
-                    onApply={title => updateAuthoringDraft(draft => ({ ...draft, title }))} />
-                )}
-                {chaos ? (
-                  <details className="chaos-tiers">
-                    <summary>Customize tiers</summary>
-                    {tierEditor}
-                  </details>
-                ) : (
-                  <div className="builder-grid">
-                    {tierEditor}
-                    <div className="subpanel">
-                      <div className="subpanel-header">
-                        <h3>Options</h3>
-                        <button
-                          type="button"
-                          className="ghost-button"
-                          onClick={() =>
-                            updateAuthoringDraft((draft) => ({
-                              ...draft,
-                              options: [...draft.options, ""],
-                              placements: [...draft.placements, null]
-                            }))
-                          }
-                          disabled={authoringDraft.options.length >= 100}
-                        >
-                          Add option
-                        </button>
-                      </div>
-                      {sessionData.aiEnabled && (
-                        <Suggestions session={session} kind="items" title={authoringDraft.title}
-                          available={100 - authoringDraft.options.filter(option => option.trim()).length}
-                          onApply={items => updateAuthoringDraft(draft => {
-                            const options = [...draft.options];
-                            const placements = [...draft.placements];
-                            for (const item of items) {
-                              const blank = options.findIndex(option => !option.trim());
-                              const index = blank < 0 ? options.length : blank;
-                              options[index] = item;
-                              placements[index] = null;
-                            }
-                            return { ...draft, options, placements };
-                          })} />
-                      )}
-                      {authoringDraft.options.map((option, index) => (
-                        <div className="inline-editor" key={`option-${index}`}>
-                          <textarea
-                            aria-label={`Option ${index + 1}`}
-                            value={option}
-                            maxLength={120}
-                            rows={2}
-                            onChange={(event) =>
-                              updateAuthoringDraft((draft) => ({
-                                ...draft,
-                                options: draft.options.map((entry, optionIndex) => (optionIndex === index ? event.target.value : entry))
-                              }))
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="ghost-button"
-                            onClick={() =>
-                              updateAuthoringDraft((draft) => ({
-                                ...draft,
-                                options: draft.options.filter((_, optionIndex) => optionIndex !== index),
-                                placements: draft.placements.filter((_, placementIndex) => placementIndex !== index)
-                              }))
-                            }
-                            disabled={authoringDraft.options.length <= authoringDraft.tiers.length}
-                          >
-                            Remove
-                          </button>
+                    {sessionData.aiEnabled && (
+                      <Suggestions session={session} kind="title" options={authoringDraft.options}
+                        onApply={title => updateAuthoringDraft(draft => ({ ...draft, title }))} />
+                    )}
+                    {chaos ? (
+                      <details className="chaos-tiers">
+                        <summary>Customize tiers</summary>
+                        {tierEditor}
+                      </details>
+                    ) : (
+                      <div className="builder-grid">
+                        {tierEditor}
+                        <div className="subpanel">
+                          <div className="subpanel-header">
+                            <h3>Options</h3>
+                            <button
+                              type="button"
+                              className="ghost-button"
+                              onClick={() =>
+                                updateAuthoringDraft((draft) => ({
+                                  ...draft,
+                                  options: [...draft.options, ""],
+                                  placements: [...draft.placements, null]
+                                }))
+                              }
+                              disabled={authoringDraft.options.length >= 100}
+                            >
+                              Add option
+                            </button>
+                          </div>
+                          {sessionData.aiEnabled && (
+                            <Suggestions session={session} kind="items" title={authoringDraft.title}
+                              available={100 - authoringDraft.options.filter(option => option.trim()).length}
+                              onApply={items => updateAuthoringDraft(draft => {
+                                const options = [...draft.options];
+                                const placements = [...draft.placements];
+                                for (const item of items) {
+                                  const blank = options.findIndex(option => !option.trim());
+                                  const index = blank < 0 ? options.length : blank;
+                                  options[index] = item;
+                                  placements[index] = null;
+                                }
+                                return { ...draft, options, placements };
+                              })} />
+                          )}
+                          {authoringDraft.options.map((option, index) => (
+                            <div className="inline-editor" key={`option-${index}`}>
+                              <textarea
+                                aria-label={`Option ${index + 1}`}
+                                value={option}
+                                maxLength={120}
+                                rows={2}
+                                onChange={(event) =>
+                                  updateAuthoringDraft((draft) => ({
+                                    ...draft,
+                                    options: draft.options.map((entry, optionIndex) => (optionIndex === index ? event.target.value : entry))
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="ghost-button"
+                                onClick={() =>
+                                  updateAuthoringDraft((draft) => ({
+                                    ...draft,
+                                    options: draft.options.filter((_, optionIndex) => optionIndex !== index),
+                                    placements: draft.placements.filter((_, placementIndex) => placementIndex !== index)
+                                  }))
+                                }
+                                disabled={authoringDraft.options.length <= authoringDraft.tiers.length}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                      </div>
+                    )}
 
-                <TierBoardEditor
+                  </>
+                )}
+                {!creatingOnly && <TierBoardEditor
                   title={authoringDraft.title || "Untitled tier list"}
                   tiers={authoringDraft.tiers}
                   options={authoringDraft.options}
                   placements={authoringDraft.placements}
                   onChange={(placements) => updateAuthoringDraft((draft) => ({ ...draft, placements }))}
-                />
+                />}
 
                 <button
                   type="button"
@@ -1154,7 +1213,7 @@ function AppContent() {
                   }
                   disabled={actionBusy}
                 >
-                  Submit Tier List
+                  {roles ? creatingOnly ? "Send to judge" : "Lock in answer key" : "Submit Tier List"}
                 </button>
               </div>
             )}
@@ -1167,31 +1226,46 @@ function AppContent() {
           <section className="panel">
             <div className="panel-header">
               <div>
-                <p className="eyebrow">Rank your friends’ lists</p>
-                <h2>{sessionData.view.completedCount} of {sessionData.view.totalCount} lists ranked</h2>
+                {roles ? (
+                  <>
+                    <p className="eyebrow">Answer Key · {submittedGuesses} of {sessionData.players.length - 1} submitted</p>
+                    <h2>{sessionData.currentPlayer.id === judge?.id ? "Your answer key is locked"
+                      : sessionData.view.waiting ? "Guesses locked in" : `Match ${judge?.username}’s rankings`}</h2>
+                  </>
+                ) : (
+                  <>
+                    <p className="eyebrow">Rank your friends’ lists</p>
+                    <h2>{sessionData.view.completedCount} of {sessionData.view.totalCount} lists ranked</h2>
+                  </>
+                )}
               </div>
             </div>
 
             {sessionData.view.waiting || !sessionData.view.currentList || !sessionData.view.answer ? (
-              <p>You're caught up. Waiting for everyone else to finish their current submissions.</p>
+              <p>{roles ? "Waiting for the remaining guesses. We’ll reveal the key together."
+                : "You're caught up. Waiting for everyone else to finish their current submissions."}</p>
             ) : (
               <div className="stack">
                 <TierBoardEditor
                   title={sessionData.view.currentList.title}
-                  eyebrowLabel={`${sessionData.view.currentList.authorUsername}'s tier list`}
+                  eyebrowLabel={roles ? "Guess where the judge put every item" : `${sessionData.view.currentList.authorUsername}'s tier list`}
                   tiers={sessionData.view.currentList.tiers}
                   options={sessionData.view.currentList.options}
                   placements={peerAnswerDraft.placements}
                   onChange={(placements) => updatePeerAnswerDraft((draft) => ({ ...draft, placements }))}
                 />
 
-                <section className="panel mini-panel">
-                  <p className="eyebrow">How much did you like this list?</p>
-                  <StarList
-                    starRating={peerAnswerDraft.starRating}
-                    onChange={(value) => updatePeerAnswerDraft((draft) => ({ ...draft, starRating: value }))}
-                  />
-                </section>
+                {roles ? (
+                  <p className="hint">Closer guesses earn more points. Submit quickly to win a tie. Guesses lock on submission.</p>
+                ) : (
+                  <section className="panel mini-panel">
+                    <p className="eyebrow">How much did you like this list?</p>
+                    <StarList
+                      starRating={peerAnswerDraft.starRating}
+                      onChange={(value) => updatePeerAnswerDraft((draft) => ({ ...draft, starRating: value }))}
+                    />
+                  </section>
+                )}
 
                 <button
                   type="button"
@@ -1204,9 +1278,16 @@ function AppContent() {
                   }
                   disabled={actionBusy}
                 >
-                  Submit Answer
+                  {roles ? "Submit guesses" : "Submit Answer"}
                 </button>
               </div>
+            )}
+            {roles && sessionData.currentPlayer.isHost && !phaseTimer && view?.kind === "peerAnswering" && (
+              <button type="button" className="ghost-button end-guessing" disabled={actionBusy} onClick={() => {
+                if (window.confirm(endGuessingMessage)) {
+                  void runRoomAction(() => controlTimer(session, view.phaseId, "end"), "timer:updated");
+                }
+              }}>End guessing</button>
             )}
           </section>
         </section>
@@ -1664,7 +1745,8 @@ function TimerSetting({ label, seconds, onChange }: {
   );
 }
 
-function PhaseClock({ timer, creating, finished, host, busy, onAction }: {
+function PhaseClock({ timer, creating, guessing, finished, host, busy, onAction }: {
+  guessing: boolean;
   timer: PhaseTimer;
   creating: boolean;
   finished: boolean;
@@ -1686,10 +1768,10 @@ function PhaseClock({ timer, creating, finished, host, busy, onAction }: {
   const deadline = finished || timer.deadline === null ? nearest : timer.deadline;
   const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  const label = creating ? "List creation" : finished ? "Earliest active list" : "This list";
+  const label = guessing ? "Guessing" : creating ? "List creation" : finished ? "Earliest active list" : "This list";
 
   const endPhase = () => {
-    const message = creating
+    const message = guessing ? endGuessingMessage : creating
       ? "End list creation for everyone? Complete saved lists will be included. Unfinished lists will be skipped."
       : "End answering for everyone, including later lists? Complete saved rankings with a star rating will count. Unfinished answers will be skipped.";
     if (window.confirm(message)) {
@@ -1715,7 +1797,7 @@ function PhaseClock({ timer, creating, finished, host, busy, onAction }: {
           </p>
           <div className="timer-actions">
             <button type="button" className="ghost-button" disabled={busy} onClick={() => onAction("extend")}>
-              {creating ? "+1 min" : "+1 min to active lists"}
+              {creating || guessing ? "+1 min" : "+1 min to active lists"}
             </button>
             <button type="button" className="ghost-button" disabled={busy} onClick={endPhase}>
               End phase

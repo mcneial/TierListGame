@@ -161,3 +161,34 @@ test("restores private autosaves without broadcasting and publishes submissions 
     .send({ ...answer, reviewId }).expect(200);
   expect(notify).toHaveBeenLastCalledWith(body.roomCode, "review:updated");
 });
+
+test("Answer Key grants item and title suggestions only to the current creator", async () => {
+  const { app } = createApp();
+  const host = request.agent(app);
+  await host.post("/api/host/authorize").send({ password: "letmein" }).expect(200);
+  const { body } = await host.post("/api/rooms").send({
+    username: "Host", maxPlayers: 3, gameMode: "answerKey"
+  }).expect(201);
+  const url = `/api/rooms/${body.roomCode}`;
+  const { body: guest } = await request(app).post(`${url}/join`).send({ username: "Guest" }).expect(201);
+  const { body: lobby } = await request(app).get(`${url}/session`).set("x-player-token", body.playerToken).expect(200);
+  const roles = { judgeId: lobby.players[0].id, creatorId: lobby.players[1].id };
+  const assign = (token: string) => request(app).put(`${url}/answer-key/roles`).set("x-player-token", token).send(roles);
+  await host.put(`${url}/answer-key/roles`).set("x-player-token", body.playerToken)
+    .send({ judgeId: "random", creatorId: "random" }).expect(200);
+  await assign(guest.playerToken).expect(403);
+  await assign(body.playerToken).expect(200);
+  await host.post(`${url}/start`).set("x-player-token", body.playerToken).expect(200);
+  const suggest = (token: string, data: object) =>
+    request(app).post(`${url}/suggestions`).set("x-player-token", token).send(data);
+  for (const data of [{ kind: "items", count: 3 }, { kind: "title" }]) {
+    await suggest(body.playerToken, data).expect(403);
+    // This test server has no API key. Authorized requests reach the configuration check.
+    await suggest(guest.playerToken, data).expect(503);
+  }
+  await request(app).post(`${url}/my-list/submit`).set("x-player-token", guest.playerToken).send({
+    title: "Breakfast", tiers: ["Yes", "No"], options: ["Toast", "Eggs"], placements: [null, null]
+  }).expect(200);
+  await suggest(body.playerToken, { kind: "title" }).expect(403);
+  await suggest(guest.playerToken, { kind: "items", count: 3 }).expect(403);
+});

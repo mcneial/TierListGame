@@ -4,9 +4,9 @@ describe("draftUtils", () => {
   test("normalizes blank options away and matches placements", () => {
     const result = normalizeDraft({
       title: " Snacks ",
-      tiers: [" S ", "A"],
+      tiers: [" S ", "", "A"],
       options: [" Chips ", "", " Popcorn "],
-      placements: [0, 1, 1]
+      placements: [0, null, 2]
     });
 
     expect(result).toEqual({

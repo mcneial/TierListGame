@@ -1,6 +1,6 @@
 import { shuffle } from "./shuffle.js";
 import { randomUUID } from "node:crypto";
-import type { Prediction, PredictorScore, Room, RoundState } from "./types.js";
+import type { AnswerKeyScore, Player, Prediction, PredictorScore, Room, RoundState } from "./types.js";
 
 export function createPredictions(room: Room, round: RoundState) {
   const { players, predictionsPerList } = room;
@@ -51,6 +51,50 @@ export function createPredictions(room: Room, round: RoundState) {
   return queues;
 }
 
+function predictionPoints(distance: number, tierCount: number) {
+  return 100 * (1 - distance / (tierCount - 1));
+}
+
+function completePlacements(placements: Array<number | null>): number[] {
+  return placements.map(tier => {
+    if (tier === null) throw new Error("Cannot score an incomplete answer.");
+    return tier;
+  });
+}
+
+export function answerKeyResults(round: RoundState, players: Player[], judgeId: string) {
+  const list = round.authoredListsByPlayerId[judgeId];
+  const key = completePlacements(list.selfAnswer.placements);
+  // Stable sorting preserves server submission order on equal distances,
+  // including submissions that arrived in the same millisecond.
+  const entries = (round.guessOrder ?? []).map(playerId => {
+    const answer = round.answersByAuthorId[judgeId][playerId];
+    const placements = completePlacements(answer.placements);
+    const distances = placements.map((tier, i) => Math.abs(tier - key[i]));
+    const points = distances.map(distance => predictionPoints(distance, list.tiers.length));
+    const totalDistance = distances.reduce((sum, distance) => sum + distance, 0);
+    const result: AnswerKeyScore = {
+      playerId,
+      username: players.find(player => player.id === playerId)!.username,
+      elapsedMs: Math.max(0, answer.updatedAt - list.submittedAt),
+      score: predictionPoints(totalDistance / key.length, list.tiers.length),
+      exact: distances.filter(distance => distance === 0).length,
+      placements,
+      points
+    };
+    return { totalDistance, result };
+  });
+  entries.sort((a, b) => a.totalDistance - b.totalDistance);
+  return {
+    kind: "answerKeyResults" as const,
+    title: list.title,
+    tiers: [...list.tiers],
+    options: [...list.options],
+    key,
+    standings: entries.map(entry => entry.result)
+  };
+}
+
 export function predictionResults(queue: Prediction[]) {
   return queue.map(({ title, author, target, item, tiers, actualTier, guess }) => {
     if (guess === null) {
@@ -61,7 +105,7 @@ export function predictionResults(queue: Prediction[]) {
       title, author, target, item, distance,
       guess: tiers[guess],
       actual: tiers[actualTier],
-      score: 100 * (1 - distance / (tiers.length - 1))
+      score: predictionPoints(distance, tiers.length)
     };
   });
 }

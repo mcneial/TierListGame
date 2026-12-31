@@ -51,8 +51,15 @@ export const telephoneSchema = z.object({
 
 export type TelephoneInput = z.infer<typeof telephoneSchema>;
 
+const roleChoice = z.union([z.string().uuid(), z.literal("random")]).nullable();
+
+export const answerKeyRolesSchema = z.object({
+  judgeId: roleChoice,
+  creatorId: roleChoice
+});
+
 export const createRoomSchema = z.object({
-  gameMode: z.enum(["classic", "chaos", "telephone"]).default("classic"),
+  gameMode: z.enum(["classic", "chaos", "telephone", "answerKey"]).default("classic"),
   authoringSeconds: timerSeconds,
   secondsPerList: timerSeconds,
   predictionsPerList: z.number().int().min(0).max(5).default(1),

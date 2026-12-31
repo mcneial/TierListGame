@@ -10,8 +10,8 @@ export const MAX_OPTIONS = 100;
 export const MIN_TIERS = 2;
 export const MAX_TIERS = 10;
 
-export type GameMode = "classic" | "chaos" | "telephone";
-export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
+export type GameMode = "classic" | "chaos" | "telephone" | "answerKey";
+export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "judging" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface Player {
   id: string;
@@ -67,6 +67,8 @@ export interface TelephoneList {
 }
 
 export interface RoundState {
+  randomRoleSettings?: AnswerKeyRoles;
+  guessOrder?: string[];
   telephone?: { lists: TelephoneList[]; revealed: boolean };
   conceptsByPlayerId: Record<string, string[]>;
   phaseId: string;
@@ -83,6 +85,7 @@ export interface RoundState {
 }
 
 export interface Room {
+  answerKey?: AnswerKeyRoles;
   gameMode: GameMode;
   code: string;
   hostPlayerId: string;
@@ -182,6 +185,23 @@ export interface SerializedAnswerView {
   starRating: number | null;
 }
 
+export interface AnswerKeyRoles {
+  // In the lobby, either ID can be "random" until the round starts.
+  judgeId: string | null;
+  // A null creator follows the selected judge.
+  creatorId: string | null;
+}
+
+export interface AnswerKeyScore {
+  playerId: string;
+  username: string;
+  elapsedMs: number;
+  score: number;
+  exact: number;
+  placements: number[];
+  points: number[];
+}
+
 export interface PhaseTimer {
   id: string;
   serverNow: number;
@@ -194,6 +214,7 @@ export interface SessionResponse {
     code: string;
     maxPlayers: number;
     gameMode: GameMode;
+    answerKey?: AnswerKeyRoles;
     predictionsPerList: number;
     authoringSeconds: number;
     secondsPerList: number;
@@ -246,6 +267,17 @@ export interface SessionResponse {
         title: string | null;
       }
     | {
+        kind: "answerKeyWaiting";
+      }
+    | {
+        kind: "answerKeyResults";
+        title: string;
+        tiers: string[];
+        options: string[];
+        key: number[];
+        standings: AnswerKeyScore[];
+      }
+    | {
         kind: "authoring";
         submitted: boolean;
         readyCount: number;
@@ -254,6 +286,7 @@ export interface SessionResponse {
       }
     | {
         kind: "peerAnswering";
+        phaseId: string;
         waiting: boolean;
         completedCount: number;
         totalCount: number;

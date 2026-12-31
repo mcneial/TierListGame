@@ -1,4 +1,4 @@
-import type { GameMode } from "./types";
+import type { AnswerKeyRoles, GameMode } from "./types";
 import type { AnswerView, SessionResponse, StoredSession, TierListDraftPayload } from "./types";
 
 export class ApiError extends Error {
@@ -100,6 +100,14 @@ export async function controlTimer(session: StoredSession, phaseId: string, acti
   return request<{ ok: true }>(
     `/api/rooms/${session.roomCode}/timer`,
     { method: "POST", body: JSON.stringify({ phaseId, action }) },
+    session.playerToken
+  );
+}
+
+export function setAnswerKeyRoles(session: StoredSession, roles: AnswerKeyRoles) {
+  return request<{ ok: true }>(
+    `/api/rooms/${session.roomCode}/answer-key/roles`,
+    { method: "PUT", body: JSON.stringify(roles) },
     session.playerToken
   );
 }

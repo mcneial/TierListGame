@@ -247,3 +247,67 @@ test("Telephone shows a locked board, credits all three players and reveals the 
   expect(JSON.parse(request.mock.calls[3][1].body)).toEqual({ reviewId: "hidden" });
   expect(screen.getByText("Next Tier List")).toBeEnabled();
 });
+
+test("Answer Key compares submitted guesses and only shows the two mode awards", async () => {
+  saveStoredSession(session);
+  const players = [
+    { id: "host", username: "Host", isHost: true, connected: true },
+    { id: "judge", username: "Maya", connected: true },
+    { id: "creator", username: "Alex", connected: true }
+  ];
+  const room = {
+    ...snapshot.room, gameMode: "answerKey", phase: "review", canAdvanceReview: true,
+    answerKey: { judgeId: "judge", creatorId: "creator" }
+  };
+  const view = {
+    kind: "answerKeyResults", title: "Snacks", tiers: ["Best", "Worst"], options: ["Chips", "Pears"], key: [0, 1],
+    standings: [
+      { playerId: "creator", username: "Alex", elapsedMs: 1240, score: 100, exact: 2, placements: [0, 1], points: [100, 100] },
+      { playerId: "host", username: "Host", elapsedMs: 1000, score: 50, exact: 1, placements: [0, 0], points: [100, 0] }
+    ]
+  };
+  const data = { ...snapshot, room, players, view };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json(data))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ...data, room: { ...room, phase: "awards" } }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const select = await screen.findByRole("combobox", { name: "Compare guesses" });
+  expect(select).toHaveValue("host");
+  expect(screen.getByText("1/2 exact")).toBeInTheDocument();
+  fireEvent.change(select, { target: { value: "creator" } });
+  expect(screen.getByText("2/2 exact")).toBeInTheDocument();
+  expect(screen.queryByRole("radiogroup", { name: "Star rating" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Show awards"));
+  expect((await screen.findByText("Closest to the judge")).nextElementSibling).toHaveTextContent("Alex");
+  expect(screen.getByText("Farthest off").nextElementSibling).toHaveTextContent("Host");
+  expect(screen.getAllByRole("article", { name: /.+/ })).toHaveLength(2);
+  expect(screen.getByText("Play Again")).toBeEnabled();
+});
+
+test("Answer Key keeps a random judge selected when the host also randomizes the creator", async () => {
+  saveStoredSession(session);
+  const players = [
+    { id: "host", username: "Host", isHost: true, connected: true },
+    { id: "guest", username: "Guest", connected: true }
+  ];
+  const state = (creatorId: string | null) => Response.json({
+    ...snapshot, players, view: { kind: "lobby" },
+    room: { ...snapshot.room, phase: "lobby", gameMode: "answerKey", canStart: true,
+      answerKey: { judgeId: "random", creatorId } }
+  });
+  const request = vi.fn()
+    .mockResolvedValueOnce(state(null))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(state("random"));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  expect(await screen.findByRole("combobox", { name: "Judge" })).toHaveValue("random");
+  const creator = screen.getByRole("combobox", { name: "List creator" });
+  expect(creator).toHaveDisplayValue("Same as judge");
+  fireEvent.change(creator, { target: { value: "random" } });
+  expect(await screen.findByText(/different people/)).toBeInTheDocument();
+  expect(creator).toHaveDisplayValue("Random");
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ judgeId: "random", creatorId: "random" });
+});

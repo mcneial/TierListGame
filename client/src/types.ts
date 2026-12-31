@@ -1,5 +1,5 @@
-export type GameMode = "classic" | "chaos" | "telephone";
-export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
+export type GameMode = "classic" | "chaos" | "telephone" | "answerKey";
+export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "judging" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface PlayerSummary {
   id: string;
@@ -110,6 +110,23 @@ export interface AwardsPayload {
   }>;
 }
 
+export interface AnswerKeyRoles {
+  // In the lobby, either ID can be "random" until the round starts.
+  judgeId: string | null;
+  // A null creator follows the selected judge.
+  creatorId: string | null;
+}
+
+export interface AnswerKeyScore {
+  playerId: string;
+  username: string;
+  elapsedMs: number;
+  score: number;
+  exact: number;
+  placements: number[];
+  points: number[];
+}
+
 export interface PhaseTimer {
   id: string;
   serverNow: number;
@@ -123,6 +140,7 @@ export interface SessionResponse {
     code: string;
     maxPlayers: number;
     gameMode: GameMode;
+    answerKey?: AnswerKeyRoles;
     predictionsPerList: number;
     authoringSeconds: number;
     secondsPerList: number;
@@ -175,6 +193,17 @@ export interface SessionResponse {
         title: string | null;
       }
     | {
+        kind: "answerKeyWaiting";
+      }
+    | {
+        kind: "answerKeyResults";
+        title: string;
+        tiers: string[];
+        options: string[];
+        key: number[];
+        standings: AnswerKeyScore[];
+      }
+    | {
         kind: "authoring";
         submitted: boolean;
         readyCount: number;
@@ -183,6 +212,7 @@ export interface SessionResponse {
       }
     | {
         kind: "peerAnswering";
+        phaseId: string;
         waiting: boolean;
         completedCount: number;
         totalCount: number;

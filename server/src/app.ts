@@ -10,6 +10,7 @@ import { createHostAuthToken, getHostAuthCookieName, verifyHostAuthToken } from 
 import { env } from "./env.js";
 import { InMemoryGameStore, isHttpError, type GameStore } from "./game/store.js";
 import {
+  answerKeyRolesSchema,
   answerSchema,
   reviewAnswerSchema,
   predictionSchema,
@@ -139,6 +140,17 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
     }
   });
 
+  app.put("/api/rooms/:code/answer-key/roles", (request, response, next) => {
+    try {
+      const roles = answerKeyRolesSchema.parse(request.body);
+      const room = store.setAnswerKeyRoles(request.params.code, getPlayerToken(request), roles);
+      notifyRoomUpdated(room.code, "answerKey:roles");
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post("/api/rooms/:code/start", (request, response, next) => {
     try {
       const room = store.startGame(request.params.code, getPlayerToken(request));
@@ -158,7 +170,8 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
       const pool = view.kind === "concepts";
       const allowed = pool
         ? input.kind === "items" && !input.title && !view.ready
-        : view.kind === "authoring" && !view.submitted && (input.kind === "title" || room.gameMode === "classic");
+        : view.kind === "authoring" && room.phase === "authoring" && !view.submitted &&
+          (input.kind === "title" || room.gameMode === "classic" || room.gameMode === "answerKey");
       if (!allowed) return response.status(403).json({ error: "Suggestions are unavailable in this phase." });
       if (!env.openaiApiKey) return response.status(503).json({ error: "AI is not configured for this server." });
       if (aiLimiter.isBlocked(currentPlayer.id) || serverAiLimiter.isBlocked("all")) {

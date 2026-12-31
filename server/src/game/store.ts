@@ -1,6 +1,6 @@
 import { shuffle } from "./shuffle.js";
 import { randomUUID } from "node:crypto";
-import { createPredictions, predictionResults, scorePredictions } from "./predictions.js";
+import { answerKeyResults, createPredictions, predictionResults, scorePredictions } from "./predictions.js";
 import { computeAwards } from "./scoring.js";
 import {
   DEFAULT_TIERS,
@@ -11,6 +11,7 @@ import {
   ROOM_CODE_ALPHABET,
   type Answer,
   type AnswerInput,
+  type AnswerKeyRoles,
   type AuthoredTierList,
   type AuthoringDraft,
   type Room,
@@ -36,6 +37,7 @@ export interface GameStore {
   subscribePlayer(code: string, playerToken: string, socketId: string): Room;
   disconnectSocket(socketId: string): Room | null;
   getSession(code: string, playerToken: string): SessionResponse;
+  setAnswerKeyRoles(code: string, playerToken: string, roles: AnswerKeyRoles): Room;
   startGame(code: string, playerToken: string): Room;
   saveOwnList(code: string, playerToken: string, draft: TierListInput, submit: boolean): Room;
   savePeerAnswer(code: string, playerToken: string, authorId: string, input: AnswerInput, submit: boolean): Room;
@@ -77,6 +79,32 @@ function distinctConcepts(items: string[]) {
     }
   }
   return [...unique.values()];
+}
+
+function validRoleChoice(room: Room, id: string | null) {
+  return id === null || id === "random" || room.players.some(player => player.id === id && player.connected);
+}
+
+function rolesReady(room: Room) {
+  if (!room.answerKey) return true;
+  const { judgeId, creatorId } = room.answerKey;
+  return judgeId !== null && validRoleChoice(room, judgeId) && validRoleChoice(room, creatorId)
+    && room.players.filter(player => player.connected).length >= MIN_ROOM_PLAYERS;
+}
+
+function drawAnswerKeyRoles(room: Room) {
+  const settings = room.answerKey;
+  if (!settings || (settings.judgeId !== "random" && settings.creatorId !== "random")) return;
+
+  // Reserve any named player and draw without replacement. A null creator follows the judge.
+  const pool = shuffle(room.players
+    .filter(player => player.connected && player.id !== settings.judgeId && player.id !== settings.creatorId)
+    .map(player => player.id));
+  room.answerKey = {
+    judgeId: settings.judgeId === "random" ? pool.pop()! : settings.judgeId,
+    creatorId: settings.creatorId === "random" ? pool.pop()! : settings.creatorId
+  };
+  return settings;
 }
 
 function minimumPlayers(mode: GameMode) {
@@ -146,8 +174,9 @@ export class InMemoryGameStore implements GameStore {
       hostPlayerId: hostId,
       maxPlayers,
       gameMode,
-      predictionsPerList: telephone ? 0 : predictionsPerList,
-      authoringSeconds: telephone ? 0 : timers.authoringSeconds,
+      answerKey: gameMode === "answerKey" ? { judgeId: null, creatorId: null } : undefined,
+      predictionsPerList: telephone || gameMode === "answerKey" ? 0 : predictionsPerList,
+      authoringSeconds: telephone || gameMode === "answerKey" ? 0 : timers.authoringSeconds,
       secondsPerList: telephone ? 0 : timers.secondsPerList,
       phase: "lobby",
       players: [
@@ -267,6 +296,21 @@ export class InMemoryGameStore implements GameStore {
     return serializeSession(room, player.id);
   }
 
+  setAnswerKeyRoles(code: string, playerToken: string, roles: AnswerKeyRoles) {
+    const room = this.requireRoom(code);
+    this.assertHost(room, this.requirePlayer(room, playerToken).id);
+    if (!room.answerKey || room.phase !== "lobby") {
+      throw createError(409, "ROLES_LOCKED", "Choose roles in the Answer Key lobby.");
+    }
+    for (const id of [roles.judgeId, roles.creatorId]) {
+      if (!validRoleChoice(room, id)) {
+        throw createError(400, "INVALID_ROLE", "Choose a connected player for each role.");
+      }
+    }
+    room.answerKey = { ...roles };
+    return room;
+  }
+
   startGame(code: string, playerToken: string) {
     const room = this.requirePlayerRoom(code, playerToken);
     const player = this.requirePlayer(room, playerToken);
@@ -282,15 +326,22 @@ export class InMemoryGameStore implements GameStore {
         : "You need at least two players to start.");
     }
 
-    room.phase = room.gameMode === "classic" ? "authoring" : "concepts";
+    if (!rolesReady(room)) {
+      throw createError(400, "ROLES_REQUIRED", "Choose a connected judge and list creator to start.");
+    }
+    const randomRoleSettings = drawAnswerKeyRoles(room);
+    const creatorId = room.answerKey?.creatorId ?? room.answerKey?.judgeId;
+    const authors = creatorId ? room.players.filter(player => player.id === creatorId) : room.players;
+    room.phase = room.gameMode === "classic" || room.answerKey ? "authoring" : "concepts";
     room.round = {
+      randomRoleSettings,
       conceptsByPlayerId: {},
       phaseId: randomUUID(),
       authoringDeadline: room.phase === "authoring" && room.authoringSeconds ? Date.now() + room.authoringSeconds * 1000 : null,
       answerDeadlines: {},
       draftsByPlayerId: room.phase === "concepts"
         ? {}
-        : Object.fromEntries(room.players.map(candidate => [candidate.id, createInitialDraft()])),
+        : Object.fromEntries(authors.map(candidate => [candidate.id, createInitialDraft()])),
       authoredListsByPlayerId: {},
       answersByAuthorId: {},
       reviewId: randomUUID(),
@@ -408,8 +459,14 @@ export class InMemoryGameStore implements GameStore {
     const player = this.requirePlayer(room, playerToken);
     const round = this.requireRound(room);
 
-    if (room.phase !== "authoring") {
+    if (room.phase !== "authoring" && room.phase !== "judging") {
       throw createError(400, "NOT_AUTHORING", "The room is not in the authoring phase.");
+    }
+
+    const judgeId = room.answerKey?.judgeId;
+    const creatorId = room.answerKey?.creatorId ?? judgeId;
+    if (judgeId && player.id !== (room.phase === "judging" ? judgeId : creatorId)) {
+      throw createError(403, "WRONG_ROLE", "Only the assigned player can edit this list.");
     }
 
     if (!submit && round.authoredListsByPlayerId[player.id]) {
@@ -417,6 +474,14 @@ export class InMemoryGameStore implements GameStore {
     }
 
     const validated = submit ? tierListSchema.parse(draftInput) : tierListDraftSchema.parse(draftInput);
+    if (room.phase === "judging") {
+      const source = round.draftsByPlayerId[player.id];
+      if (validated.title !== source.title ||
+          validated.tiers.length !== source.tiers.length || validated.tiers.some((tier, i) => tier !== source.tiers[i]) ||
+          validated.options.length !== source.options.length || validated.options.some((item, i) => item !== source.options[i])) {
+        throw createError(400, "LIST_LOCKED", "Rank the creator’s list without changing it.");
+      }
+    }
     if (room.gameMode === "chaos") {
       const assigned = round.draftsByPlayerId[player.id].options;
       if (validated.options.length !== assigned.length || assigned.some((item, index) => item !== validated.options[index])) {
@@ -432,6 +497,19 @@ export class InMemoryGameStore implements GameStore {
       submitted: false,
       updatedAt: Date.now()
     };
+
+    if (judgeId && player.id !== judgeId) {
+      // Only the list structure crosses from a separate creator to the judge.
+      draft.placements = draft.options.map(() => null);
+      if (submit) {
+        round.draftsByPlayerId = { [judgeId]: draft };
+        room.phase = "judging";
+        round.phaseId = randomUUID();
+      } else {
+        round.draftsByPlayerId[player.id] = draft;
+      }
+      return room;
+    }
 
     if (submit) {
       if (normalizedPlacements.some((value) => value === null || value >= validated.tiers.length)) {
@@ -505,17 +583,18 @@ export class InMemoryGameStore implements GameStore {
       if (validated.placements.some((value) => value === null || value >= authoredList.tiers.length)) {
         throw createError(400, "UNFINISHED_PEER_ANSWER", "Place every option before submitting.");
       }
-      if (validated.starRating === null) {
+      if (!room.answerKey && validated.starRating === null) {
         throw createError(400, "STAR_RATING_REQUIRED", "Give the list a star rating before submitting.");
       }
     }
 
     answer.placements = [...validated.placements];
-    answer.starRating = validated.starRating;
+    answer.starRating = room.answerKey ? null : validated.starRating;
     answer.submitted = submit || answer.submitted;
     answer.updatedAt = Date.now();
 
     if (submit) {
+      round.guessOrder?.push(player.id);
       this.startListTimer(room, player.id);
     }
     this.maybeAdvanceFromPeerAnswering(room);
@@ -546,7 +625,7 @@ export class InMemoryGameStore implements GameStore {
     const player = this.requirePlayer(room, playerToken);
     const round = this.requireRound(room);
 
-    if (room.phase !== "review" || round.telephone) {
+    if (room.phase !== "review" || round.telephone || room.answerKey) {
       throw createError(400, "NOT_REVIEWING", "The room is not in review.");
     }
 
@@ -585,6 +664,11 @@ export class InMemoryGameStore implements GameStore {
     this.assertHost(room, player.id);
     if (room.phase !== "review") {
       throw createError(400, "NOT_REVIEWING", "The room is not in review.");
+    }
+
+    if (room.answerKey) {
+      room.phase = "awards";
+      return room;
     }
 
     if (round.telephone) {
@@ -646,6 +730,12 @@ export class InMemoryGameStore implements GameStore {
 
     room.phase = "lobby";
     room.round = null;
+    if (room.answerKey) {
+      const settings = round?.randomRoleSettings;
+      room.answerKey = settings && validRoleChoice(room, settings.judgeId) && validRoleChoice(room, settings.creatorId)
+        ? settings
+        : { judgeId: null, creatorId: null };
+    }
     return room;
   }
 
@@ -663,6 +753,11 @@ export class InMemoryGameStore implements GameStore {
     const player = this.requirePlayer(room, playerToken);
     this.assertHost(room, player.id);
     const round = this.requireRound(room);
+    if (room.answerKey && room.phase === "peerAnswering" && phaseId === round.phaseId && action === "end") {
+      // Only explicit submissions count. Never promote an autosave to a timed guess.
+      room.phase = "review";
+      return room;
+    }
     if (getPhaseTimer(room, player.id)?.id !== phaseId) {
       throw createError(409, "STALE_TIMER", "This timer is no longer active.");
     }
@@ -727,12 +822,15 @@ export class InMemoryGameStore implements GameStore {
 
   private maybeAdvanceFromAuthoring(room: Room, force = false) {
     const round = this.requireRound(room);
-    const allSubmitted = room.players.every((player) => round.authoredListsByPlayerId[player.id]);
+    const allSubmitted = room.answerKey?.judgeId
+      ? Boolean(round.authoredListsByPlayerId[room.answerKey.judgeId])
+      : room.players.every(player => round.authoredListsByPlayerId[player.id]);
     if (!force && !allSubmitted) {
       return;
     }
 
     room.phase = "peerAnswering";
+    if (room.answerKey) round.guessOrder = [];
     round.phaseId = randomUUID();
     round.reviewOrder = room.players.map(player => player.id).filter(id => round.authoredListsByPlayerId[id]);
     round.currentReviewIndex = 0;
@@ -778,6 +876,10 @@ export class InMemoryGameStore implements GameStore {
     );
 
     if (allSubmitted) {
+      if (room.answerKey) {
+        room.phase = "review";
+        return;
+      }
       round.predictions = createPredictions(room, round);
       room.phase = Object.values(round.predictions).some(queue => queue.length > 0) ? "predictions" : "review";
       round.currentReviewIndex = 0;
@@ -913,11 +1015,12 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     maxPlayers: room.maxPlayers,
     phase: room.phase,
     gameMode: room.gameMode,
+    answerKey: room.answerKey && { ...room.answerKey },
     predictionsPerList: room.predictionsPerList,
     authoringSeconds: room.authoringSeconds,
     secondsPerList: room.secondsPerList,
     timer: getPhaseTimer(room, playerId),
-    canStart: room.phase === "lobby" && currentPlayer.isHost && room.players.length >= minimumPlayers(room.gameMode),
+    canStart: room.phase === "lobby" && currentPlayer.isHost && room.players.length >= minimumPlayers(room.gameMode) && rolesReady(room),
     canAdvanceReview: room.phase === "review" && currentPlayer.isHost,
     hostConnected: room.players.some((player) => player.id === room.hostPlayerId && player.connected),
     joinAllowed: canJoin(room)
@@ -997,7 +1100,21 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     };
   }
 
-  if (room.phase === "authoring") {
+  if (room.answerKey?.judgeId) {
+    const base = {
+      room: baseRoom,
+      currentPlayer: { id: currentPlayer.id, username: currentPlayer.username, isHost: currentPlayer.isHost },
+      players: playerSummaries
+    };
+    if (room.phase === "review" || room.phase === "awards") {
+      return { ...base, view: answerKeyResults(round, room.players, room.answerKey.judgeId) };
+    }
+    if ((room.phase === "authoring" || room.phase === "judging") && !round.draftsByPlayerId[playerId]) {
+      return { ...base, view: { kind: "answerKeyWaiting" } };
+    }
+  }
+
+  if (room.phase === "authoring" || room.phase === "judging") {
     const draft = round.draftsByPlayerId[playerId] ?? createInitialDraft();
     const readyCount = Object.keys(round.authoredListsByPlayerId).length;
     return {
@@ -1012,7 +1129,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
         kind: "authoring",
         submitted: draft.submitted,
         readyCount,
-        totalCount: room.players.length,
+        totalCount: room.answerKey ? 1 : room.players.length,
         draft: cloneDraftWithTimestamps(draft)
       }
     };
@@ -1035,6 +1152,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
       players: playerSummaries,
       view: {
         kind: "peerAnswering",
+        phaseId: round.phaseId,
         waiting: currentAuthorId === null,
         completedCount,
         totalCount: peerAuthorIds.length,
