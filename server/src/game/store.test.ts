@@ -139,6 +139,8 @@ describe("InMemoryGameStore", () => {
     if (view.kind !== "awards") {
       throw new Error("Expected awards");
     }
+    // The two boards now match only because both authors changed their answers during review.
+    expect(view.awards.soulmates).toEqual([]);
     expect(view.awards.bestPredictors).toHaveLength(count ? 2 : 0);
     expect(view.predictions).toHaveLength(Math.min(count, 2));
     expect(view.predictionScore?.score ?? null).toBe(count ? 100 : null);

@@ -1,7 +1,7 @@
 import { shuffle } from "./shuffle.js";
 import { randomUUID } from "node:crypto";
 import { answerKeyResults, createPredictions, predictionResults, scorePredictions } from "./predictions.js";
-import { computeAwards } from "./scoring.js";
+import { computeAwards, submittedMatches } from "./scoring.js";
 import {
   DEFAULT_TIERS,
   MAX_OPTIONS,
@@ -906,6 +906,7 @@ export class InMemoryGameStore implements GameStore {
         room.phase = "review";
         return;
       }
+      round.submittedMatches = submittedMatches(round, room.players);
       round.predictions = createPredictions(room, round);
       room.phase = Object.values(round.predictions).some(queue => queue.length > 0) ? "predictions" : "review";
       round.currentReviewIndex = 0;

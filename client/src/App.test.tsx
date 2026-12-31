@@ -232,7 +232,8 @@ test("Telephone shows a locked board, credits all three players and reveals the 
   render(<App />);
   const input = await screen.findByLabelText("Tier list title");
   expect(screen.getByText("1. Soap")).toBeInTheDocument();
-  expect(screen.queryByText("All options")).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Write a funny tier list title" })).toBeVisible();
+  expect(screen.queryByText("Unassign")).not.toBeInTheDocument();
   expect(screen.getByText("Submit title")).toBeDisabled();
   fireEvent.change(input, { target: { value: title } });
   fireEvent.click(screen.getByText("Submit title"));
@@ -359,4 +360,145 @@ test("lobby guests see the current settings without host controls", async () => 
   expect(screen.getByText(/Answer timer per list · 45 sec/)).toBeInTheDocument();
   expect(screen.queryByText("Edit settings")).not.toBeInTheDocument();
   expect(screen.queryByText("Start Game")).not.toBeInTheDocument();
+});
+
+describe("Classic and Chaos results", () => {
+  function renderAwards(predictionsOn: boolean) {
+    saveStoredSession(session);
+    const predictionScore = { username: "Chris", score: 100, exact: 7, worst: 100 };
+    const predictions = Array.from({ length: 7 }, (_, i) => ({
+      title: "Snacks", author: "Chris", item: "Snack " + i, target: "Alex",
+      score: 100, distance: 0, guess: "S", actual: "S"
+    }));
+    const awards = {
+      contrarian: { usernames: ["Alex"], value: 0.45 },
+      certifiedHater: { usernames: ["Pat"], value: 0.25 },
+      goldenRetriever: { usernames: ["Sam"], value: 0.65 },
+      fenceSitter: { usernames: ["Jo", "Jordan", "Chris"], value: 5 },
+      mostLikedTierList: { title: "Snacks", authorUsername: "Chris", averageStars: 4 },
+      mostAlignedPairs: [{ playerAUsername: "Sam", playerBUsername: "Jo", score: 0.9 }],
+      mostDifferentPairs: [],
+      soulmates: predictionsOn ? [{ title: "Snacks", authorUsername: "Chris", usernames: ["Sam", "Jo"] }] : [],
+      bestPredictors: predictionsOn ? [predictionScore] : [],
+      oracle: predictionsOn ? { usernames: ["Chris"], value: 7 } : null,
+      unpredictable: predictionsOn ? { usernames: ["Pat"], value: 30 } : null
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({
+      ...snapshot, room: { ...snapshot.room, phase: "awards", gameMode: predictionsOn ? "classic" : "chaos" },
+      view: { kind: "awards", awards, predictions: predictionsOn ? predictions : [], predictionScore: predictionsOn ? predictionScore : null }
+    })));
+    render(<App />);
+  }
+
+  test("shows one category at a time, expands ties, and paginates the optional recap", async () => {
+    renderAwards(true);
+    expect(await screen.findByText("Contrarian")).toBeVisible();
+    expect(screen.getByText("Certified Hater")).toBeVisible();
+    expect(screen.getByText("Golden Retriever")).toBeVisible();
+    expect(screen.getByText("Fence Sitter")).toBeVisible();
+    expect(screen.queryByText("Soulmates")).not.toBeInTheDocument();
+    expect(screen.getByText("Jo · Jordan · Chris")).not.toBeVisible();
+    fireEvent.click(screen.getByText("Jo + 2 more"));
+    expect(screen.getByText("Jo · Jordan · Chris")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Lists" }));
+    expect(screen.getByText("Most Liked Tier List")).toBeVisible();
+    expect(screen.queryByText("Contrarian")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Pairs" }));
+    expect(screen.getByText("Soulmates")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Predictions" }));
+    expect(screen.getByText("Unpredictable")).toBeVisible();
+    expect(screen.getByText("The Oracle")).toBeVisible();
+    expect(screen.getByText("Snack 0")).not.toBeVisible();
+    fireEvent.click(screen.getByText(/Your prediction recap/));
+    expect(screen.getByText("Snack 0")).toBeVisible();
+    expect(screen.queryByText("Snack 6")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Next"));
+    expect(screen.getByText("Snack 6")).toBeVisible();
+    expect(screen.getByText("Return to Lobby")).toBeEnabled();
+  });
+
+  test("omits unavailable predictions and unmatched Soulmates without hiding pair rankings", async () => {
+    renderAwards(false);
+    fireEvent.click(await screen.findByRole("button", { name: "Pairs" }));
+    expect(screen.getByText("Most agreement")).toBeVisible();
+    expect(screen.queryByText("Soulmates")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Predictions" })).not.toBeInTheDocument();
+  });
+});
+
+test("ranking cards distinguish pending, selected and ranked items and update after reassignment", async () => {
+  saveStoredSession(session);
+  const view = {
+    kind: "ranking", phaseId: "turn", tiers: ["Favorite", "Pass"],
+    options: ["Tea", "Coffee", "Juice"], placements: [null, 1, 0], ready: false, readyCount: 0
+  };
+  const state = { ...snapshot, room: { ...snapshot.room, gameMode: "telephone", phase: "ranking" }, view };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(state)));
+  render(<App />);
+  const tea = await screen.findByRole("button", { name: /Tea Unranked/ });
+  const coffee = screen.getByRole("button", { name: /Coffee Ranked · Pass/ });
+  expect(tea).toHaveClass("unranked");
+  expect(coffee).toHaveClass("ranked");
+  expect(screen.getByRole("heading", { name: "2 of 3 ranked · 1 left" })).toBeVisible();
+  fireEvent.click(tea);
+  expect(tea).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Unassign")).toBeDisabled();
+  fireEvent.click(screen.getAllByRole("button", { name: "Favorite" })[0]);
+  expect(tea).toHaveClass("ranked");
+  expect(tea).toHaveTextContent("Ranked · Favorite");
+  expect(tea).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByText("All 3 ranked")).toBeVisible();
+  fireEvent.click(tea);
+  fireEvent.click(screen.getAllByRole("button", { name: "Pass" })[0]);
+  expect(tea).toHaveTextContent("Ranked · Pass");
+  expect(screen.getByText("All 3 ranked")).toBeVisible();
+  fireEvent.click(coffee);
+  fireEvent.click(screen.getByText("Unassign"));
+  expect(coffee).toHaveClass("unranked");
+  expect(screen.getByRole("heading", { name: "2 of 3 ranked · 1 left" })).toBeVisible();
+  expect(screen.getByText("Pass my rankings")).toBeDisabled();
+});
+
+test("dragging assigns a card once, cancels on Escape, and lets a ranked chip be dropped on Unassign", async () => {
+  saveStoredSession(session);
+  const draft = { ...createDefaultDraft(), tiers: ["Good", "Bad"], options: ["Tea", "Coffee"], placements: [null, null] };
+  const state = { ...snapshot, view: { ...snapshot.view, draft } };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(state)));
+  render(<App />);
+  const tea = await screen.findByRole("button", { name: /Tea Unranked/ });
+  // jsdom has no native pointer capture or layout hit testing.
+  const originalHitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  const hitTest = vi.fn();
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: hitTest });
+  const pointer = (element: HTMLElement, type: string, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: 100, clientY: y });
+    Object.assign(event, { pointerId: 1, pointerType: "mouse", isPrimary: true });
+    fireEvent(element, event);
+  };
+  const start = (element: HTMLElement, target: HTMLElement) => {
+    element.setPointerCapture = vi.fn();
+    hitTest.mockReturnValue(target);
+    pointer(element, "pointerdown", 300);
+    pointer(element, "pointermove", 150);
+  };
+  try {
+    start(tea, screen.getByText("Good"));
+    expect(screen.getByText("Good").parentElement).toHaveClass("drop-target");
+    pointer(tea, "pointerup", 150);
+    fireEvent.click(tea, { detail: 1 });
+    expect(tea).toHaveTextContent("Ranked · Good");
+    expect(screen.queryByText("Close")).not.toBeInTheDocument();
+    const chip = screen.getByRole("button", { name: "1. Tea" });
+    start(chip, screen.getByText("Bad"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    pointer(chip, "pointerup", 150);
+    expect(tea).toHaveTextContent("Ranked · Good");
+    start(chip, screen.getByText("Unassign"));
+    pointer(chip, "pointerup", 150);
+    expect(tea).toHaveTextContent("Unranked");
+    expect(screen.getByRole("heading", { name: /0 of 2 ranked/ })).toBeVisible();
+  } finally {
+    if (originalHitTest) Object.defineProperty(document, "elementFromPoint", originalHitTest);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  }
 });

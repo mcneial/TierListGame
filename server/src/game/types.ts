@@ -81,6 +81,7 @@ export interface RoundState {
   reviewId: string;
   reviewOrder: string[];
   currentReviewIndex: number;
+  submittedMatches?: SoulmateMatch[];
   awards?: AwardsPayload;
 }
 
@@ -134,7 +135,25 @@ export interface PredictorScore {
   worst: number;
 }
 
+export interface PlayerAward {
+  usernames: string[];
+  value: number;
+}
+
+export interface SoulmateMatch {
+  title: string;
+  authorUsername: string;
+  usernames: string[];
+}
+
 export interface AwardsPayload {
+  contrarian: PlayerAward | null;
+  certifiedHater: PlayerAward | null;
+  goldenRetriever: PlayerAward | null;
+  fenceSitter: PlayerAward | null;
+  soulmates: SoulmateMatch[];
+  unpredictable: PlayerAward | null;
+  oracle: PlayerAward | null;
   bestPredictors: PredictorScore[];
   mostLikedTierList: {
     authorId: string;

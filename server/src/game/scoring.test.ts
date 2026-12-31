@@ -234,3 +234,74 @@ test("normalizes distances, then breaks prediction ties by exact hits and worst 
   round.predictions[a.id] = [guess(1, 3), guess(1, 3)];
   expect(computeAwards(room).bestPredictors).toHaveLength(2);
 });
+
+describe("round awards", () => {
+  test("uses normalized disagreement, placement shares, and raw center counts across lists", () => {
+    const awards = computeAwards(createRoomForScoring());
+    expect(awards.contrarian).toEqual({ usernames: ["Casey"], value: 0.3125 });
+    expect(awards.certifiedHater).toEqual({ usernames: ["Casey"], value: 0.25 });
+    expect(awards.goldenRetriever).toEqual({ usernames: ["Alex"], value: 0.5 });
+    expect(awards.fenceSitter).toEqual({ usernames: ["Blair", "Casey"], value: 3 });
+    expect(awards.soulmates).toEqual([{
+      title: "Beta List", authorUsername: "Blair", usernames: ["Alex", "Blair", "Casey"]
+    }]);
+    expect(awards.oracle).toBeNull();
+    expect(awards.unpredictable).toBeNull();
+  });
+
+  test("counts both middle rows on even boards and neither extreme on a two-tier board", () => {
+    const room = createRoomForScoring();
+    const round = room.round!;
+    round.authoredListsByPlayerId.a.tiers = ["Yum", "Good", "Okay", "Pass"];
+    round.authoredListsByPlayerId.b.tiers = ["Yes", "No"];
+    round.answersByAuthorId.a.c.placements = [1, 2];
+    round.answersByAuthorId.b.b.placements = [0, 1];
+    round.answersByAuthorId.b.c.placements = [0, 0];
+    delete round.answersByAuthorId.b.a;
+    const awards = computeAwards(room);
+    expect(awards.fenceSitter).toEqual({ usernames: ["Casey"], value: 2 });
+    expect(awards.goldenRetriever).toEqual({ usernames: ["Alex"], value: 1 });
+    expect(awards.certifiedHater).toEqual({ usernames: ["Blair"], value: 0.25 });
+    expect(awards.soulmates).toEqual([]);
+    delete round.answersByAuthorId.a;
+    delete round.authoredListsByPlayerId.a;
+    expect(computeAwards(room).fenceSitter).toBeNull();
+  });
+
+  test("only matches entire submitted boards on the same list and ignores rating differences", () => {
+    const room = createRoomForScoring();
+    const answers = room.round!.answersByAuthorId;
+    answers.b.c.submitted = false;
+    expect(computeAwards(room).soulmates).toEqual([
+      { title: "Beta List", authorUsername: "Blair", usernames: ["Alex", "Blair"] }
+    ]);
+    answers.b.a.placements = [0, 0];
+    expect(computeAwards(room).soulmates).toEqual([]);
+    answers.a.b.placements = [0, 0];
+    expect(computeAwards(room).soulmates).toEqual([
+      { title: "Alpha List", authorUsername: "Alex", usernames: ["Alex", "Blair"] }
+    ]);
+  });
+
+  test("tracks consecutive exact hits and the lowest average received prediction score", () => {
+    const room = createRoomForScoring();
+    const guess = (target: string, distance: number) => ({
+      id: "test", title: "Example", author: "Alex", item: "Item", tiers: ["S", "A", "B"],
+      target, actualTier: 0, guess: distance
+    });
+    const queues = room.round!.predictions;
+    queues.a = [guess("Blair", 0), guess("Casey", 1), guess("Blair", 0), guess("Blair", 0)];
+    queues.b = [guess("Alex", 0), guess("Casey", 0), guess("Alex", 0), guess("Casey", 2)];
+    queues.c = [guess("Alex", 1), guess("Alex", 0)];
+    const awards = computeAwards(room);
+    expect(awards.oracle).toEqual({ usernames: ["Blair"], value: 3 });
+    expect(awards.unpredictable).toEqual({ usernames: ["Casey"], value: 50 });
+    queues.b = [guess("Alex", 0), guess("Casey", 0)];
+    expect(computeAwards(room).oracle).toEqual({ usernames: ["Alex", "Blair"], value: 2 });
+    queues.a = [guess("Blair", 2)];
+    queues.b = [guess("Alex", 2)];
+    queues.c = [];
+    expect(computeAwards(room).oracle).toBeNull();
+    expect(computeAwards(room).unpredictable).toEqual({ usernames: ["Blair", "Alex"], value: 0 });
+  });
+});

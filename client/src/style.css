@@ -470,14 +470,12 @@ select:focus-visible {
 }
 
 .builder-grid,
-.results-columns,
 .award-grid {
   display: grid;
   gap: 16px;
 }
 
-.builder-grid,
-.results-columns {
+.builder-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 }
 
@@ -566,13 +564,9 @@ select:focus-visible {
   min-height: 58px;
 }
 
-.option-chip,
-.option-card {
+.option-chip {
   background: rgba(255, 255, 255, 0.08);
   color: #fff1d0;
-}
-
-.option-chip {
   padding: 7px 9px;
   text-align: left;
   border-radius: 10px;
@@ -582,8 +576,85 @@ select:focus-visible {
   max-width: 100%;
 }
 
-.option-chip.selected,
-.option-card.selected {
+button.option-chip,
+.option-card {
+  position: relative;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+button.option-chip {
+  padding-left: 30px;
+}
+
+.drag-grip {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 28px;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  color: #f9e8cb99;
+}
+
+.drag-grip::before {
+  content: "";
+  width: 12px;
+  height: 18px;
+  background: radial-gradient(circle, currentColor 1.5px, transparent 1.7px) 0 0 / 6px 6px;
+}
+
+.option-card .drag-grip {
+  inset: 0 0 auto auto;
+  width: 32px;
+  height: 40px;
+}
+
+.option-card .option-text {
+  padding-right: 14px;
+}
+
+.dragging .assignment-sheet {
+  visibility: hidden;
+}
+
+.dragging,
+.dragging button {
+  cursor: grabbing;
+}
+
+.tier-row.drop-target,
+.option-bank-header .drop-target {
+  outline: 2px solid var(--tier-color, #ffdb87);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--tier-color, #ffdb87) 16%, transparent);
+}
+
+.drag-preview {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 10;
+  max-width: min(280px, 85vw);
+  transform: translateY(-150%);
+  padding: 9px 14px;
+  color: #fff7dc;
+  font-weight: 700;
+  background: #3c3021;
+  border: 1px solid #ffda78;
+  box-shadow: 0 8px 28px #0008;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.option-chip.selected {
   border-color: rgba(255, 217, 119, 0.8);
   background: rgba(255, 217, 119, 0.18);
 }
@@ -600,25 +671,94 @@ select:focus-visible {
   gap: 10px;
 }
 
-.option-card {
-  padding: 14px;
+.ranking-progress {
+  flex: 1;
   display: grid;
-  gap: 8px;
+  gap: 7px;
+}
+
+.ranking-progress h4 {
+  font-size: .96rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ranking-progress h4 span {
+  color: #ffce80;
+  font-weight: 500;
+}
+
+.ranking-progress.complete h4 {
+  color: #8ae6bb;
+}
+
+.ranking-track {
+  height: 5px;
+  border-radius: 5px;
+  background: #ffffff18;
+  overflow: hidden;
+}
+
+.ranking-track > div {
+  height: 100%;
+  border-radius: inherit;
+  background: #7edbae;
+}
+
+.option-card {
+  transition: transform 160ms ease;
+  padding: 13px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  align-items: start;
+  gap: 10px 6px;
   text-align: left;
+  overflow-wrap: anywhere;
+  font-size: .96rem;
+  font-weight: 600;
+}
+
+.option-card.unranked {
+  color: #fff3dc;
+  border: 1px dashed #ffcd7899;
+  background: #ffb34010;
+}
+
+.option-card.ranked {
+  color: #d4dfd9;
+  border: 1px solid #77d5a942;
+  background: #61cd9e0e;
+}
+
+.option-card.selected {
+  border: 1px solid #ffdb87;
+  box-shadow: inset 0 0 0 1px #ffdb87;
+  background: #ffca6326;
+  color: #fff8ec;
 }
 
 .option-index {
-  color: #f3c970;
-  font-weight: 700;
-}
-
-.option-text {
-  font-size: 0.96rem;
+  color: #beb6a8;
+  font-variant-numeric: tabular-nums;
 }
 
 .option-tier {
-  color: #d4cdc0;
-  font-size: 0.86rem;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffcf82;
+  font-size: .83rem;
+}
+
+.ranked .option-tier {
+  color: #8ae6bb;
+}
+
+.option-tier svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 
 .assignment-sheet {
@@ -945,13 +1085,8 @@ ol {
   justify-self: center;
 }
 
-.prediction-panel .panel-header,
-.results-panel .panel-header {
+.prediction-panel .panel-header {
   margin: 0;
-}
-
-.recap-panel {
-  width: 100%;
 }
 
 .guess-item {
@@ -1022,19 +1157,11 @@ ol {
 
   .option-card {
     padding: 10px;
-    gap: 4px;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-content: start;
+    gap: 8px 5px;
   }
 
-  .option-text {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    font-weight: 600;
-  }
-
-  .option-tier {
-    text-align: right;
+  .option-bank-header .ghost-button {
+    padding-inline: 12px;
   }
 
   .stars {
@@ -1152,12 +1279,6 @@ ol {
   font-size: 1.1rem;
 }
 
-.tie-rules summary {
-  color: #f5d287;
-  cursor: pointer;
-  padding: 10px 0;
-}
-
 button.option-chip {
   min-height: 44px;
 }
@@ -1179,26 +1300,9 @@ button.option-chip {
     font-size: .86rem;
   }
 
-  .results-panel .primary-button {
-    width: 100%;
-  }
-
   .prediction-panel h2 {
     font-size: clamp(1.35rem, 6vw, 1.75rem);
   }
-}
-
-.results-panel {
-  display: grid;
-  gap: 16px;
-}
-
-.results-panel .primary-button {
-  justify-self: start;
-}
-
-.results-panel .award-card h3 {
-  margin-bottom: 6px;
 }
 
 .prediction-results .award-card {
@@ -1555,4 +1659,173 @@ button.option-chip {
     min-width: 0;
     padding-inline: 10px;
   }
+}
+
+.round-awards {
+  width: min(100%, 900px);
+  justify-self: center;
+  display: grid;
+  gap: 20px;
+}
+
+.awards-heading,
+.awards-heading h2,
+.recap-controls,
+.pair-ranking li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.awards-heading h2 { line-height: 1.1; }
+
+.prize-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: #ffd16e;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+}
+
+.prize-icon svg {
+  width: 56%;
+  height: 56%;
+}
+
+.awards-heading .prize-icon {
+  background: none;
+  width: 1em;
+  height: 1em;
+}
+
+.awards-heading svg {
+  width: 100%;
+  height: 100%;
+}
+
+.icon-split, .icon-streak { color: #ff9d69; }
+.icon-heart, .icon-down { color: #ff9297; }
+.icon-middle, .icon-mystery { color: #b4b2ff; }
+.icon-match, .icon-target { color: #8addba; }
+
+.award-categories {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 15px;
+  background: #08090890;
+  border: 1px solid #ffe8bb1f;
+}
+
+.award-categories button {
+  border-radius: 11px;
+  flex: 1 0 auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: transparent;
+  color: #d4cdc0;
+  border: 0;
+  font-weight: 600;
+}
+
+.award-categories button:hover { background: #ffffff09; }
+
+.award-categories button[aria-pressed="true"] {
+  background: #ffcf721f;
+  color: #ffdc90;
+  box-shadow: inset 0 0 0 1px #ffcf7244;
+}
+
+.award-results,
+.prize-grid,
+.prize-list {
+  display: grid;
+  gap: 12px;
+}
+
+.prize-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.round-prize,
+.pair-ranking {
+  padding: 18px;
+  background: linear-gradient(125deg, #ffffff08, #ffffff02);
+  border: 1px solid #ffe8bb20;
+  border-radius: 18px;
+}
+
+.round-prize {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.round-awards h3 {
+  font-size: 1rem;
+  color: #f1d8a9;
+  font-weight: 600;
+}
+
+.round-prize strong,
+.round-prize .shared-winners summary {
+  display: block;
+  margin: 3px 0 5px;
+  font-size: clamp(1.2rem, 3vw, 1.55rem);
+  font-weight: 700;
+  line-height: 1.2;
+  color: #fff7e2;
+}
+
+.round-prize .shared-winners summary {
+  display: list-item;
+  padding: 0;
+}
+
+.round-awards p { font-size: .94rem; }
+
+.round-awards summary {
+  color: #f5d287;
+  cursor: pointer;
+  padding-block: 10px;
+}
+
+.round-awards details p + p { margin-top: 8px; }
+
+.award-notes {
+  border-top: 1px solid #ffe8bb20;
+  padding-top: 4px;
+}
+
+.pair-ranking ol { padding: 0; }
+.pair-ranking li { padding-block: 10px; }
+.pair-ranking li + li { border-top: 1px solid #ffe8bb16; }
+
+.pair-ranking strong {
+  flex: none;
+  color: #ffda78;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 660px) {
+  .round-awards { gap: 14px; }
+  .awards-heading { flex-wrap: wrap; }
+  .awards-heading h2 { gap: 7px; font-size: 1.25rem; }
+  .awards-heading .primary-button { padding-inline: 10px; font-size: .9rem; }
+  .award-categories { gap: 2px; }
+  .award-categories button { padding-inline: 4px; font-size: .85rem; }
+  .prize-grid { grid-template-columns: minmax(0, 1fr); }
+  .prize-grid, .prize-list { gap: 8px; }
+  .round-prize, .pair-ranking { padding: 12px; border-radius: 14px; }
+  .round-prize { gap: 12px; }
+  .round-prize .prize-icon { width: 36px; height: 36px; border-radius: 11px; }
+  .round-awards h3 { font-size: .94rem; }
+  .round-awards p { font-size: .88rem; }
+}
+
+@media (max-width: 350px) {
+  .award-categories { flex-wrap: wrap; }
+  .award-categories button { flex-basis: 45%; }
 }

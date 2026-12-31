@@ -1,5 +1,7 @@
 import { AnswerKeyLobby, AnswerKeyResults, endGuessingMessage } from "./AnswerKey";
 import { durationLabel, MAX_ROOM_PLAYERS, RoomSettingsForm } from "./RoomSettingsForm";
+import { RoundAwards } from "./RoundAwards";
+import { useTierDrag } from "./useTierDrag";
 import { Suggestions } from "./Suggestions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
@@ -39,10 +41,6 @@ import type {
 } from "./types";
 
 type LandingMode = "landing" | "hostPassword" | "hostSetup" | "join";
-
-function scorePercent(score: number) {
-  return `${Math.round(score * 100)}%`;
-}
 
 function formatPhaseLabel(phase: SessionResponse["room"]["phase"]) {
   switch (phase) {
@@ -165,7 +163,12 @@ function TierBoardEditor({
   hideHeader?: boolean;
 }) {
   const [selectedOptionIndex, setSelectedOptionIndex] = useState<number | null>(null);
-  const safePlacements = useMemo(() => ensurePlacementLength(placements, options.length), [placements, options.length]);
+  const safePlacements = useMemo(() =>
+    ensurePlacementLength(placements, options.length).map(tier =>
+      tier !== null && tier >= 0 && tier < tiers.length ? tier : null
+    ), [placements, options.length, tiers.length]);
+  const rankedCount = safePlacements.filter(tier => tier !== null).length;
+  const allRanked = options.length > 0 && rankedCount === options.length;
 
   useEffect(() => {
     if (selectedOptionIndex !== null && selectedOptionIndex >= options.length) {
@@ -179,34 +182,40 @@ function TierBoardEditor({
 
   const selectedText = selectedOptionIndex !== null ? options[selectedOptionIndex] ?? "" : "";
 
-  const assignOption = (tierIndex: number | null) => {
-    if (readOnly || selectedOptionIndex === null || !onChange) {
-      return;
+  const assignOption = (index: number | null, tierIndex: number | null) => {
+    if (readOnly || index === null || !onChange) return;
+    if (safePlacements[index] !== tierIndex) {
+      onChange(moveOption(safePlacements, index, tierIndex));
     }
-    onChange(moveOption(safePlacements, selectedOptionIndex, tierIndex));
     setSelectedOptionIndex(null);
   };
 
+  const drag = useTierDrag(options, Boolean(readOnly), assignOption);
+  const activeIndex = drag.dragged ?? selectedOptionIndex;
+  const canUnassign = activeIndex !== null && safePlacements[activeIndex] != null;
+
   return (
-    <section className="panel board-panel">
+    <section className={`panel board-panel${drag.dragged !== null ? " dragging" : ""}`} {...drag.boardProps}>
+      {drag.ghost}
       {!hideHeader && (
         <div className="panel-header">
           <div>
             <p className="eyebrow">{eyebrowLabel ?? (selectedPlayerName ? `${selectedPlayerName}'s answer` : "Tier board")}</p>
             {!selectedPlayerName && <h3>{title}</h3>}
           </div>
-          {!readOnly && <p className="hint">Pick an option below, then tap its tier.</p>}
+          {!readOnly && <p className="hint">Drag the grip to a tier, or tap an item then its tier.</p>}
         </div>
       )}
 
       <div className="tier-board">
         {tiers.map((tier, tierIndex) => (
-          <div key={tierIndex} className="tier-row">
+          <div key={tierIndex} data-drop={tierIndex}
+            className={`tier-row${drag.over === String(tierIndex) ? " drop-target" : ""}`}>
             <button
               type="button"
               className="tier-label"
               disabled={readOnly || selectedOptionIndex === null}
-              onClick={() => assignOption(tierIndex)}
+              onClick={() => assignOption(selectedOptionIndex, tierIndex)}
             >
               {tier}
             </button>
@@ -222,9 +231,11 @@ function TierBoardEditor({
                   <button
                     key={optionIndex}
                     type="button"
-                    className={`option-chip ${selectedOptionIndex === optionIndex ? "selected" : ""}`}
+                    className={`option-chip ${activeIndex === optionIndex ? "selected" : ""}`}
+                    onPointerDown={event => drag.start(event, optionIndex)}
                     onClick={() => setSelectedOptionIndex(optionIndex)}
                   >
+                    <span className="drag-grip" aria-hidden="true" />
                     {label}
                   </button>
                 );
@@ -237,31 +248,53 @@ function TierBoardEditor({
       {!readOnly && (
         <div className="option-bank">
           <div className="option-bank-header">
-            <h4>All options</h4>
+            <div className={`ranking-progress${allRanked ? " complete" : ""}`}>
+              <h4 aria-live="polite" aria-atomic="true">
+                {allRanked ? `All ${rankedCount} ranked` : `${rankedCount} of ${options.length} ranked`}
+                {!allRanked && <span> · {options.length - rankedCount} left</span>}
+              </h4>
+              <div className="ranking-track" aria-hidden="true">
+                <div style={{ width: `${100 * rankedCount / Math.max(1, options.length)}%` }} />
+              </div>
+            </div>
             <button
               type="button"
-              className="ghost-button"
-              disabled={readOnly || selectedOptionIndex === null}
-              onClick={() => assignOption(null)}
+              className={`ghost-button${drag.over === "unassign" ? " drop-target" : ""}`}
+              data-drop={canUnassign ? "unassign" : undefined}
+              disabled={!canUnassign}
+              onClick={() => assignOption(selectedOptionIndex, null)}
             >
               Unassign
             </button>
           </div>
           <div className="option-grid">
-            {options.map((option, optionIndex) => (
-              <button
-                type="button"
-                key={`option-${optionIndex}`}
-                className={`option-card ${selectedOptionIndex === optionIndex ? "selected" : ""}`}
-                onClick={() => setSelectedOptionIndex(optionIndex)}
-              >
-                <span className="option-index">{optionIndex + 1}</span>
-                <span className="option-text">{option.trim() || "Untitled option"}</span>
-                <span className="option-tier">
-                  {safePlacements[optionIndex] === null ? "Unassigned" : `In ${tiers[safePlacements[optionIndex]!]}`}
-                </span>
-              </button>
-            ))}
+            {options.map((option, optionIndex) => {
+              const tier = safePlacements[optionIndex];
+              const ranked = tier !== null;
+              const tierName = ranked ? tiers[tier].trim() || `Tier ${tier + 1}` : "";
+              const selected = activeIndex === optionIndex;
+              return (
+                <button
+                  type="button"
+                  key={optionIndex}
+                  className={`option-card ${ranked ? "ranked" : "unranked"}${selected ? " selected" : ""}`}
+                  aria-pressed={selected}
+                  onPointerDown={event => drag.start(event, optionIndex)}
+                  onClick={() => setSelectedOptionIndex(optionIndex)}
+                >
+                  <span className="drag-grip" aria-hidden="true" />
+                  <span className="option-index">{optionIndex + 1}.</span>
+                  <span className="option-text">{option.trim() || "Untitled option"}</span>
+                  <span className="option-tier">
+                    <svg viewBox="0 0 18 18" aria-hidden="true">
+                      <circle cx="9" cy="9" r="7.5" fill={ranked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" />
+                      {ranked && <path d="M5 9l2.6 2.6L13 6" fill="none" stroke="#10261e" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
+                    </svg>
+                    <span>{ranked ? `Ranked · ${tierName}` : "Unranked"}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -274,7 +307,7 @@ function TierBoardEditor({
           </div>
           <div className="assignment-actions">
             {tiers.map((tier, tierIndex) => (
-              <button key={tierIndex} type="button" className="tier-assign-button" onClick={() => assignOption(tierIndex)}>
+              <button key={tierIndex} type="button" className="tier-assign-button" onClick={() => assignOption(selectedOptionIndex, tierIndex)}>
                 {tier}
               </button>
             ))}
@@ -1198,6 +1231,7 @@ function AppContent() {
             ) : (
               <div className="stack">
                 <TierBoardEditor
+                  key={sessionData.view.currentList.authorId}
                   title={sessionData.view.currentList.title}
                   eyebrowLabel={roles ? "Guess where the judge put every item" : `${sessionData.view.currentList.authorUsername}'s tier list`}
                   tiers={sessionData.view.currentList.tiers}
@@ -1295,6 +1329,7 @@ function AppContent() {
 
               {currentReviewAnswer && (
                 <TierBoardEditor
+                  key={sessionData.view.reviewId}
                   title={sessionData.view.currentList.title}
                   selectedPlayerName={currentReviewAnswer.username}
                   tiers={sessionData.view.currentList.tiers}
@@ -1341,126 +1376,8 @@ function AppContent() {
       )}
 
       {sessionData.view.kind === "awards" && (
-        <section className="content-grid">
-          <section className="panel results-panel">
-            <div className="panel-header">
-              <div>
-                <p className="eyebrow">Awards</p>
-                <h2>The results are in.</h2>
-              </div>
-              <p className="hint">Agreement is based on average tier-distance across every final answer.</p>
-            </div>
-
-            <div className="award-grid">
-              {sessionData.view.awards.bestPredictors.length > 0 && (
-                <article className="award-card">
-                  <h3>Best Predictor</h3>
-                  <p>{sessionData.view.awards.bestPredictors.map(winner => winner.username).join(" & ")}</p>
-                  <strong className="winner-score">{sessionData.view.awards.bestPredictors[0].score.toFixed(1)} / 100</strong>
-                  <details className="tie-rules">
-                    <summary>How ties work</summary>
-                    <p>The player with more exact guesses wins. If still tied, the higher minimum score wins. Players who still tie share the award.</p>
-                  </details>
-                </article>
-              )}
-              <article className="award-card">
-                <h3>Most Liked Tier List</h3>
-                {sessionData.view.awards.mostLikedTierList ? (
-                  <p>
-                    {sessionData.view.awards.mostLikedTierList.authorUsername} - {sessionData.view.awards.mostLikedTierList.title} -{" "}
-                    {sessionData.view.awards.mostLikedTierList.averageStars.toFixed(2)} stars
-                  </p>
-                ) : (
-                  <p>No rating data yet.</p>
-                )}
-              </article>
-              <article className="award-card">
-                <h3>Most Controversial Tier List</h3>
-                {sessionData.view.awards.mostControversialTierList ? (
-                  <p>
-                    {sessionData.view.awards.mostControversialTierList.authorUsername} -{" "}
-                    {sessionData.view.awards.mostControversialTierList.title} -{" "}
-                    {scorePercent(sessionData.view.awards.mostControversialTierList.score)}
-                  </p>
-                ) : (
-                  <p>No data available.</p>
-                )}
-              </article>
-              <article className="award-card">
-                <h3>Most Agreeable Tier List</h3>
-                {sessionData.view.awards.mostAgreeableTierList ? (
-                  <p>
-                    {sessionData.view.awards.mostAgreeableTierList.authorUsername} -{" "}
-                    {sessionData.view.awards.mostAgreeableTierList.title} -{" "}
-                    {scorePercent(1 - sessionData.view.awards.mostAgreeableTierList.score)}
-                  </p>
-                ) : (
-                  <p>No data available.</p>
-                )}
-              </article>
-            </div>
-
-            <div className="results-columns">
-              <section className="subpanel">
-                <h3>Players who agreed the most</h3>
-                <ol>
-                  {sessionData.view.awards.mostAlignedPairs.map((pair) => (
-                    <li key={`${pair.playerAId}-${pair.playerBId}`}>
-                      {pair.playerAUsername} + {pair.playerBUsername} - {scorePercent(pair.score)}
-                    </li>
-                  ))}
-                </ol>
-              </section>
-              <section className="subpanel">
-                <h3>Players who disagreed the most</h3>
-                <ol>
-                  {sessionData.view.awards.mostDifferentPairs.map((pair) => (
-                    <li key={`${pair.playerAId}-${pair.playerBId}`}>
-                      {pair.playerAUsername} + {pair.playerBUsername} - {scorePercent(pair.score)}
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            </div>
-
-            {sessionData.currentPlayer.isHost && (
-              <button
-                type="button"
-                className="primary-button"
-                onClick={confirmReturnToLobby}
-                disabled={actionBusy}
-              >
-                Return to Lobby
-              </button>
-            )}
-          </section>
-        </section>
-      )}
-
-      {sessionData.view.kind === "awards" && sessionData.view.predictionScore && (
-        <section className="panel prediction-panel recap-panel">
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">Prediction recap</p>
-              <h2>Your guesses vs. submitted answers</h2>
-            </div>
-            <span className="pill">{sessionData.view.predictionScore.score.toFixed(1)} / 100 · {sessionData.view.predictionScore.exact} exact</span>
-          </div>
-          <p className="hint">Guesses use the answers submitted before review. Exact matches earn 100 points. Each tier off costs an equal share of those points.</p>
-          <div className="prediction-results">
-            {sessionData.view.predictions.map((result, index) => (
-              <article className="award-card" key={index}>
-                <p className="eyebrow">{result.author} · {result.title}</p>
-                <h3>{result.item}</h3>
-                <div className="guess-comparison">
-                  <p>Your guess <strong>{result.guess}</strong></p>
-                  <p>{result.target} picked <strong>{result.actual}</strong></p>
-                </div>
-                <p>{result.distance === 0 ? "Exact match" : `${result.distance} ${result.distance === 1 ? "tier" : "tiers"} off`} · {result.score.toFixed(1)} points</p>
-              </article>
-            ))}
-          </div>
-        </section>
+        <RoundAwards view={sessionData.view} busy={actionBusy}
+          onReturnToLobby={sessionData.currentPlayer.isHost ? confirmReturnToLobby : undefined} />
       )}
 
       {error && <p className="error-banner fixed-error">{error}</p>}
@@ -1503,9 +1420,9 @@ function TelephoneTurn({ view, playerCount, busy, onSave, onError, onSubmit }: {
       ) : (
         <>
           <div>
-            <h2>{ranking ? "Rank these blind" : "Write the punchline"}</h2>
+            <h2>{ranking ? "Rank these blind" : "Write a funny tier list title"}</h2>
             <p>{ranking
-              ? "Go with your gut. Someone else will decide what you were ranking."
+              ? "Drag the grip or tap an item then its tier. Someone else will decide what you were ranking."
               : "These rankings are locked. Give them a title the ranker won’t see coming."}</p>
           </div>
           <TierBoardEditor
@@ -1520,11 +1437,7 @@ function TelephoneTurn({ view, playerCount, busy, onSave, onError, onSubmit }: {
               setPlacements(next);
             }}
           />
-          {ranking ? (
-            <p className="hint" role="status">{remaining
-              ? remaining + " left to rank. Pick an item, then tap its tier."
-              : "Everything’s ranked. Pass it on when you’re ready."}</p>
-          ) : (
+          {!ranking && (
             <label className="field">
               <span>Tier list title</span>
               <input
