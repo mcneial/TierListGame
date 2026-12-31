@@ -189,3 +189,24 @@ test("resuming Answer Key preserves submitted times and excludes restart downtim
   });
   await next.recovery.stop();
 });
+
+test("Title Fight restores the same anonymous ballots and locked votes after a restart", async () => {
+  const { store, recovery, cache } = await boot();
+  const { room, playerToken } = store.createRoom("Host", 3, 0, undefined, "titleFight");
+  const { code, hostPlayerId } = room;
+  const guests = ["Alex", "Sam"].map(name => store.joinRoom(code, name).playerToken!);
+  store.setAnswerKeyRoles(code, playerToken!, { judgeId: hostPlayerId, creatorId: null });
+  store.startGame(code, playerToken!);
+  store.saveOwnList(code, playerToken!, list, true);
+  for (const [i, token] of guests.entries()) {
+    store.playTitleFight(code, token, { action: "bluff", title: `Idea ${i}`, phaseId: room.round!.phaseId });
+  }
+  const view = store.getSession(code, guests[0]).view;
+  if (view.kind !== "titleFight") throw Error("Expected ballot");
+  store.playTitleFight(code, guests[0], { action: "vote", phaseId: view.phaseId, choiceId: view.choices[0].id });
+  const before = guests.map(token => store.getSession(code, token).view);
+  await recovery.stop();
+  const next = await boot(new TestCache(cache.values));
+  expect(guests.map(token => next.store.getSession(code, token).view)).toEqual(before);
+  await next.recovery.stop();
+});

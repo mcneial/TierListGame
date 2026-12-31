@@ -12,6 +12,7 @@ import { env } from "./env.js";
 import { InMemoryGameStore, isHttpError, type GameStore } from "./game/store.js";
 import {
   answerKeyRolesSchema,
+  quickCreatorsSchema,
   answerSchema,
   reviewAnswerSchema,
   predictionSchema,
@@ -92,9 +93,9 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
         return;
       }
 
-      const { username, maxPlayers, predictionsPerList, authoringSeconds, secondsPerList, gameMode } =
+      const { username, maxPlayers, predictionsPerList, authoringSeconds, secondsPerList, gameMode, maxLists } =
         createRoomSchema.parse(request.body);
-      const result = store.createRoom(username, maxPlayers, predictionsPerList, { authoringSeconds, secondsPerList }, gameMode);
+      const result = store.createRoom(username, maxPlayers, predictionsPerList, { authoringSeconds, secondsPerList }, gameMode, maxLists);
       notifyRoomUpdated(result.room.code, "room:created");
       response.status(201).json({
         roomCode: result.room.code,
@@ -151,6 +152,17 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
     }
   });
 
+  app.put("/api/rooms/:code/quick-classic/creators", (request, response, next) => {
+    try {
+      const { creatorIds } = quickCreatorsSchema.parse(request.body);
+      const room = store.setQuickCreators(request.params.code, getPlayerToken(request), creatorIds);
+      notifyRoomUpdated(room.code, "quickClassic:creators");
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.put("/api/rooms/:code/answer-key/roles", (request, response, next) => {
     try {
       const roles = answerKeyRolesSchema.parse(request.body);
@@ -182,7 +194,7 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
       const allowed = pool
         ? input.kind === "items" && !input.title && !view.ready
         : view.kind === "authoring" && room.phase === "authoring" && !view.submitted &&
-          (input.kind === "title" || room.gameMode === "classic" || room.gameMode === "answerKey");
+          (input.kind === "title" || room.gameMode !== "chaos");
       if (!allowed) return response.status(403).json({ error: "Suggestions are unavailable in this phase." });
       if (!env.openaiApiKey) return response.status(503).json({ error: "AI is not configured for this server." });
       if (aiLimiter.isBlocked(currentPlayer.id) || serverAiLimiter.isBlocked("all")) {
@@ -209,6 +221,16 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
       const { phaseId, concepts } = conceptsSchema.parse(request.body);
       const room = store.submitConcepts(request.params.code, getPlayerToken(request), phaseId, concepts);
       notifyRoomUpdated(room.code, "concepts:submitted");
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/rooms/:code/title-fight", (request, response, next) => {
+    try {
+      const room = store.playTitleFight(request.params.code, getPlayerToken(request), request.body);
+      if (request.body.action !== "draft") notifyRoomUpdated(room.code, "titleFight:submitted");
       response.json({ ok: true });
     } catch (error) {
       next(error);

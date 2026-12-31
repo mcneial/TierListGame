@@ -167,6 +167,34 @@ test("restores private autosaves without broadcasting and publishes submissions 
   expect(notify).toHaveBeenLastCalledWith(body.roomCode, "review:updated");
 });
 
+test("Quick Classic limits host picks and AI suggestions to the correct players", async () => {
+  const { app, setRoomUpdateListener } = createApp();
+  const notify = vi.fn();
+  setRoomUpdateListener(notify);
+  const host = request.agent(app);
+  await host.post("/api/host/authorize").send({ password: "letmein" }).expect(200);
+  const settings = { username: "Host", maxPlayers: 3, gameMode: "quickClassic" };
+  await host.post("/api/rooms").send({ ...settings, maxLists: 0 }).expect(400);
+  const { body } = await host.post("/api/rooms").send({ ...settings, maxLists: 2 }).expect(201);
+  const url = `/api/rooms/${body.roomCode}`;
+  const { body: guest } = await request(app).post(`${url}/join`).send({ username: "Guest" }).expect(201);
+  await request(app).post(`${url}/join`).send({ username: "Third" }).expect(201);
+  const { body: lobby } = await request(app).get(`${url}/session`).set("x-player-token", body.playerToken).expect(200);
+  expect(lobby.room.maxLists).toBe(2);
+  const creatorIds = [lobby.players[1].id, lobby.players[2].id];
+  const pick = (token: string) => request(app).put(`${url}/quick-classic/creators`)
+    .set("x-player-token", token).send({ creatorIds });
+  await pick(guest.playerToken).expect(403);
+  await pick(body.playerToken).expect(200);
+  expect(notify).toHaveBeenLastCalledWith(body.roomCode, "quickClassic:creators");
+  await host.post(`${url}/start`).set("x-player-token", body.playerToken).expect(200);
+  for (const data of [{ kind: "items", count: 3 }, { kind: "title" }]) {
+    const suggest = (token: string) => request(app).post(`${url}/suggestions`).set("x-player-token", token).send(data);
+    await suggest(body.playerToken).expect(403);
+    await suggest(guest.playerToken).expect(503); // Only authorized creators reach the missing-key check.
+  }
+});
+
 test("Answer Key grants item and title suggestions only to the current creator", async () => {
   const { app } = createApp();
   const host = request.agent(app);

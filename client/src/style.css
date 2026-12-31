@@ -1571,6 +1571,68 @@ body:has(.ai-dialog[open]) { overflow: hidden; }
   border-radius: 0;
 }
 
+.fight-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.fight-ballot,
+.fight-decoys {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.fight-ballot legend,
+.fight-board summary {
+  font-weight: 700;
+  padding: 0 0 10px;
+}
+
+.fight-board summary,
+.fight-ballot label {
+  cursor: pointer;
+}
+
+.fight-ballot label,
+.fight-decoys article {
+  padding: 14px;
+  border: 1px solid #ffe8bb30;
+  background: #ffffff08;
+  border-radius: 14px;
+}
+
+.fight-ballot label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fight-ballot input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: #ffda78;
+  margin: 0;
+}
+
+.fight-ballot .selected {
+  border-color: #ffda78;
+  background: #ffbd5318;
+}
+
+.fight-panel .fight-me,
+.fight-panel .winner-score {
+  color: #ffda78;
+}
+
+.fight-decoys article p:last-child {
+  margin-top: 6px;
+  color: #d4cdc0;
+}
+
 .telephone-credits {
   display: grid;
   grid-template-columns: 1fr 1.35fr 1fr;
@@ -1709,6 +1771,26 @@ body:has(.ai-dialog[open]) { overflow: hidden; }
 
 .lobby-panel .settings-form {
   width: min(100%, 700px);
+}
+
+.creator-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 4px;
+}
+
+.creator-picker button {
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.creator-picker [aria-pressed="true"] {
+  background: #ffda78;
+  border-color: #ffda78;
+  color: #241812;
+  opacity: 1;
 }
 
 .lobby-timers {

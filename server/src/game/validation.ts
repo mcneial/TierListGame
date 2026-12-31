@@ -52,6 +52,15 @@ export const telephoneSchema = z.object({
 
 export type TelephoneInput = z.infer<typeof telephoneSchema>;
 
+const fightPhase = z.string().uuid();
+export const titleFightSchema = z.discriminatedUnion("action", [
+  z.object({ phaseId: fightPhase, action: z.literal("draft"), title: z.string().max(MAX_TIER_LIST_TITLE_LENGTH) }),
+  z.object({ phaseId: fightPhase, action: z.literal("bluff"), title: trimmedString(MAX_TIER_LIST_TITLE_LENGTH, "Title") }),
+  z.object({ phaseId: fightPhase, action: z.literal("vote"), choiceId: z.string().uuid() })
+]);
+
+export type TitleFightInput = z.infer<typeof titleFightSchema>;
+
 const roleChoice = z.union([z.string().uuid(), z.literal("random")]).nullable();
 
 export const answerKeyRolesSchema = z.object({
@@ -59,8 +68,13 @@ export const answerKeyRolesSchema = z.object({
   creatorId: roleChoice
 });
 
+export const quickCreatorsSchema = z.object({
+  creatorIds: z.array(z.string().uuid()).max(MAX_ROOM_PLAYERS)
+});
+
 export const roomSettingsSchema = z.object({
-  gameMode: z.enum(["classic", "chaos", "telephone", "answerKey"]),
+  maxLists: z.number().int().min(1).max(MAX_ROOM_PLAYERS).optional(),
+  gameMode: z.enum(["classic", "quickClassic", "chaos", "telephone", "answerKey", "titleFight"]),
   authoringSeconds: timerSeconds,
   secondsPerList: timerSeconds,
   predictionsPerList: z.number().int().min(0).max(5),

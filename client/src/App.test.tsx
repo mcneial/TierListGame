@@ -405,6 +405,88 @@ test("Telephone shows a locked board, credits all three players and reveals the 
   expect(screen.getByText("Next Tier List")).toBeEnabled();
 });
 
+const fightPlayers = ["Host", "Maya", "Lee"].map((username, index) => ({
+  id: username.toLowerCase(), username, isHost: !index, connected: true
+}));
+const fightBoard = { tiers: ["Yes", "No"], options: ["Pear", "Plum", "Lime", "Apple", "Melon"], placements: [0, 1, 0, 1, 0] };
+function fightPage(phase: string, view: object) {
+  return Response.json({
+    ...snapshot, players: fightPlayers, view,
+    room: { ...snapshot.room, gameMode: "titleFight", phase, canStart: true, answerKey: { judgeId: "maya", creatorId: null } }
+  });
+}
+
+test("Title Fight uses a single judge picker with random selection and no separate creator", async () => {
+  saveStoredSession(session);
+  const request = vi.fn().mockResolvedValueOnce(fightPage("lobby", { kind: "lobby" }))
+    .mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(fightPage("lobby", { kind: "lobby" }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const judge = await screen.findByRole("combobox", { name: "Judge" });
+  expect(screen.queryByLabelText("List creator")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Guessing timer/)).not.toBeInTheDocument();
+  await act(async () => fireEvent.change(judge, { target: { value: "random" } }));
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ judgeId: "random", creatorId: null });
+});
+
+test("Title Fight keeps rejected decoys editable, votes anonymously and reveals the scoring breakdown", async () => {
+  saveStoredSession(session);
+  const writing = { kind: "titleFight", board: fightBoard, phaseId: "write", draft: "", readyIds: [], choices: [], vote: null };
+  const ballot = { ...writing, phaseId: "vote", choices: [{ id: "a", title: "Summer fruit" }, { id: "b", title: "Best jam" }] };
+  const results = { kind: "titleFightResults", board: fightBoard, standings: [
+    { playerId: "host", username: "Host", title: "Best juice", real: false, voters: ["Lee"], correct: true, points: 200 },
+    { playerId: "maya", username: "Maya", title: "Best jam", real: true, voters: ["Host"], correct: false, points: 100 },
+    { playerId: "lee", username: "Lee", title: "Summer fruit", real: false, voters: [], correct: false, points: 0 }
+  ] };
+  const request = vi.fn().mockResolvedValueOnce(fightPage("bluffing", writing))
+    .mockResolvedValueOnce(Response.json({ error: "too close to the real answer" }, { status: 400 }));
+  for (const page of [fightPage("voting", ballot), fightPage("review", results), fightPage("awards", results)]) {
+    request.mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(page);
+  }
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const input = await screen.findByLabelText("Your decoy title");
+  expect(screen.queryByText("Best jam")).not.toBeInTheDocument();
+  expect(screen.queryByText("Unassign")).not.toBeInTheDocument();
+  fireEvent.change(input, { target: { value: "Best jam" } });
+  fireEvent.click(screen.getByText("Submit decoy"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("too close to the real answer");
+  expect(input).toHaveValue("Best jam");
+  fireEvent.change(input, { target: { value: "Best juice" } });
+  fireEvent.click(screen.getByText("Submit decoy"));
+  const vote = await screen.findByText("Lock in vote");
+  expect(vote).toBeDisabled();
+  expect(screen.getAllByRole("radio")).toHaveLength(2);
+  expect(screen.queryByText("Best juice")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Best jam"));
+  fireEvent.click(vote);
+  expect(await screen.findByText("Real title · Maya")).toBeVisible();
+  expect(JSON.parse(request.mock.calls[4][1].body)).toEqual({ phaseId: "vote", action: "vote", choiceId: "b" });
+  expect(screen.getByText("Guessed by Host")).toBeVisible();
+  expect(screen.getByText("Fooled Lee")).toBeVisible();
+  fireEvent.click(screen.getByText("Show awards"));
+  expect(await screen.findByText("Title Fight champion")).toBeVisible();
+  expect(screen.getByText("Best bluff")).toBeVisible();
+  expect(screen.getByText("200 points")).toBeVisible();
+  expect(screen.getByText("Return to Lobby")).toBeEnabled();
+});
+
+test("Title Fight shares ties and omits Best bluff when no decoy drew a vote", async () => {
+  saveStoredSession(session);
+  const standings = fightPlayers.map((player, i) => ({
+    playerId: player.id, username: player.username, real: i === 1, correct: i !== 1,
+    points: i === 1 ? 200 : 100, voters: i === 1 ? ["Host", "Lee"] : []
+  }));
+  const page = (entries: object[]) => fightPage("awards", { kind: "titleFightResults", board: fightBoard, standings: entries });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page([standings[1], standings[0], standings[2]]))
+    .mockResolvedValueOnce(page(standings.map(entry => ({ ...entry, correct: false, voters: entry.real ? [] : ["Other"], points: entry.real ? 0 : 100 })).sort((a,b) => b.points - a.points))));
+  render(<App />);
+  expect(await screen.findByText("Title Fight champion")).toBeVisible();
+  expect(screen.queryByText("Best bluff")).not.toBeInTheDocument();
+  await act(async () => socketOn.mock.calls.find(([event]) => event === "room:state")![1]());
+  expect(screen.getByText("Co-champions").nextElementSibling).toHaveTextContent("Host, Lee");
+});
+
 test("Answer Key compares submitted guesses and only shows the two mode awards", async () => {
   saveStoredSession(session);
   const players = [
@@ -441,6 +523,60 @@ test("Answer Key compares submitted guesses and only shows the two mode awards",
   expect(screen.getByText("Farthest off").nextElementSibling).toHaveTextContent("Host");
   expect(screen.getAllByRole("article", { name: /.+/ })).toHaveLength(2);
   expect(screen.getByText("Return to Lobby")).toBeEnabled();
+});
+
+test("Quick Classic defaults to one list and supports named or random creators in the lobby", async () => {
+  saveStoredSession(session);
+  const players = ["Host", "Lee", "Max"].map((username, i) => ({
+    id: i ? username : "host", username, isHost: !i, connected: true
+  }));
+  const lobby = (quickCreatorIds?: string[]) => Response.json({
+    ...snapshot, players, view: { kind: "lobby" },
+    room: { ...snapshot.room, phase: "lobby", canStart: true, predictionsPerList: 1,
+      gameMode: quickCreatorIds ? "quickClassic" : "classic", maxLists: quickCreatorIds && 2, quickCreatorIds }
+  });
+  const request = vi.fn().mockResolvedValueOnce(lobby());
+  for (const ids of [[], ["Lee"], ["Lee", "Max"], []]) {
+    request.mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(lobby(ids));
+  }
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  fireEvent.click(await screen.findByText("Edit settings"));
+  fireEvent.change(screen.getByLabelText("Game mode"), { target: { value: "quickClassic" } });
+  const cap = screen.getByRole("combobox", { name: /Maximum tier lists/ });
+  expect(cap).toHaveValue("1");
+  expect(within(cap).getAllByRole("option")).toHaveLength(4);
+  fireEvent.change(cap, { target: { value: "2" } });
+  fireEvent.click(screen.getByText("Save settings"));
+  const picker = within(await screen.findByRole("group", { name: "List creators" }));
+  expect(JSON.parse(request.mock.calls[1][1].body)).toMatchObject({ gameMode: "quickClassic", maxLists: 2 });
+  expect(picker.getByRole("button", { name: "All random", pressed: true })).toBeInTheDocument();
+  fireEvent.click(picker.getByRole("button", { name: "Lee" }));
+  expect(await screen.findByText(/Lee, 1 random creator/)).toBeVisible();
+  expect(request.mock.calls[3][0]).toBe("/api/rooms/ABCD/quick-classic/creators");
+  fireEvent.click(picker.getByRole("button", { name: "Max" }));
+  expect(await screen.findByText(/Lee, Max/)).toBeVisible();
+  expect(picker.getByRole("button", { name: "Host" })).toBeDisabled();
+  expect(JSON.parse(request.mock.calls[5][1].body)).toEqual({ creatorIds: ["Lee", "Max"] });
+  fireEvent.click(picker.getByRole("button", { name: "All random" }));
+  expect(await screen.findByText(/2 random creators/)).toBeVisible();
+  expect(JSON.parse(request.mock.calls[7][1].body)).toEqual({ creatorIds: [] });
+});
+
+test("Quick Classic shows a waiting host the creator and timer controls without the editor", async () => {
+  saveStoredSession(session);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({
+    ...snapshot,
+    room: { ...snapshot.room, gameMode: "quickClassic", maxLists: 1, quickCreatorIds: ["lee"],
+      timer: { id: "phase", serverNow: 1000, deadline: 61000, active: [{ username: "Lee", deadline: 61000 }] } },
+    players: [{ id: "host", username: "Host", connected: true }, { id: "lee", username: "Lee", connected: true }],
+    view: { kind: "quickClassicWaiting" }
+  })));
+  render(<App />);
+  expect(await screen.findByText("Lee is creating the list")).toBeVisible();
+  expect(screen.getByRole("timer", { name: "List creation" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "+1 min" })).toBeEnabled();
+  expect(screen.queryByLabelText("Tier list title")).not.toBeInTheDocument();
 });
 
 test("Answer Key keeps a random judge selected when the host also randomizes the creator", async () => {

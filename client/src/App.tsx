@@ -1,3 +1,6 @@
+import { TitleFightTurn, TitleFightResults } from "./TitleFight";
+import { useAutosave } from "./useAutosave";
+import { QuickClassicLobby } from "./QuickClassic";
 import { AnswerKeyLobby, AnswerKeyResults, endGuessingMessage } from "./AnswerKey";
 import { durationLabel, MAX_ROOM_PLAYERS, RoomSettingsForm } from "./RoomSettingsForm";
 import { RoundAwards } from "./RoundAwards";
@@ -21,6 +24,7 @@ import {
   saveTelephone,
   type TelephoneDraft,
   setAnswerKeyRoles,
+  setQuickCreators,
   startGame,
   submitConcepts,
   submitPrediction,
@@ -54,6 +58,10 @@ function formatPhaseLabel(phase: SessionResponse["room"]["phase"]) {
       return "Blind ranking";
     case "titling":
       return "Title writing";
+    case "bluffing":
+      return "Write a decoy";
+    case "voting":
+      return "Voting";
     case "judging":
       return "Judging";
     case "authoring":
@@ -69,45 +77,6 @@ function formatPhaseLabel(phase: SessionResponse["room"]["phase"]) {
     default:
       return phase;
   }
-}
-
-function useAutosave(
-  dirty: { current: symbol | null },
-  save: () => Promise<unknown> | undefined,
-  onError: (message: string) => void,
-  deps: unknown[],
-  onSaved?: () => void
-) {
-  const pending = useRef(Promise.resolve());
-  useEffect(() => {
-    const edit = dirty.current;
-    if (!edit) {
-      return;
-    }
-    const timeout = window.setTimeout(() => {
-      // Finish older writes first and skip edits superseded while waiting.
-      pending.current = pending.current.then(async () => {
-        if (dirty.current !== edit) {
-          return;
-        }
-        try {
-          const request = save();
-          if (request) {
-            await request;
-            if (dirty.current === edit) {
-              dirty.current = null;
-              onSaved?.();
-            }
-          }
-        } catch (error) {
-          if (dirty.current === edit) {
-            onError(error instanceof ApiError ? error.message : "Could not save your edits.");
-          }
-        }
-      });
-    }, 500);
-    return () => window.clearTimeout(timeout);
-  }, deps);
 }
 
 function moveOption(placements: Array<number | null>, optionIndex: number, tierIndex: number | null) {
@@ -833,6 +802,10 @@ function AppContent() {
   }
 
   const phaseTimer = sessionData.room.timer;
+  const titleFight = sessionData.room.gameMode === "titleFight";
+  const quick = sessionData.room.gameMode === "quickClassic";
+  const creatorIds = sessionData.room.quickCreatorIds ?? [];
+  const quickCreators = sessionData.players.filter(player => creatorIds.includes(player.id));
   const chaos = sessionData.room.gameMode === "chaos";
   const telephone = sessionData.room.gameMode === "telephone";
   const onlineCount = sessionData.players.filter(player => player.connected).length;
@@ -947,9 +920,9 @@ function AppContent() {
             <>
               {roles ? (
                 <>
-                  <AnswerKeyLobby roles={roles} players={sessionData.players} host={sessionData.currentPlayer.isHost}
+                  <AnswerKeyLobby titleFight={titleFight} roles={roles} players={sessionData.players} host={sessionData.currentPlayer.isHost}
                     busy={actionBusy} onChange={next => runRoomAction(() => setAnswerKeyRoles(session, next), "answerKey:roles")} />
-                  <p className="hint">Guessing timer · {durationLabel(sessionData.room.secondsPerList)}</p>
+                  {!titleFight && <p className="hint">Guessing timer · {durationLabel(sessionData.room.secondsPerList)}</p>}
                 </>
               ) : telephone ? (
                 <div className="chaos-info">
@@ -958,26 +931,37 @@ function AppContent() {
                 </div>
               ) : (
                 <div className="chaos-info">
-                  <h3>{chaos ? "Chaos Mode" : "Classic"}</h3>
-                  <p>{chaos
-                    ? "Everyone adds at least 5 distinct ideas to a shared pool. You’ll get 5–10 random items to turn into a tier list."
-                    : "Create your own tier list, then rank everyone else’s lists."}</p>
+                  {quick ? (
+                    <QuickClassicLobby maxLists={sessionData.room.maxLists ?? 1} selected={creatorIds}
+                      players={sessionData.players} host={sessionData.currentPlayer.isHost} busy={actionBusy}
+                      onChange={ids => runRoomAction(() => setQuickCreators(session, ids), "quickClassic:creators")} />
+                  ) : (
+                    <>
+                      <h3>{chaos ? "Chaos Mode" : "Classic"}</h3>
+                      <p>{chaos
+                        ? "Everyone adds at least 5 distinct ideas to a shared pool. You’ll get 5–10 random items to turn into a tier list."
+                        : "Create your own tier list, then rank everyone else’s lists."}</p>
+                    </>
+                  )}
                   <p className="lobby-timers">
                     <span>Creation timer · {durationLabel(sessionData.room.authoringSeconds)}</span>
                     <span>Answer timer per list · {durationLabel(sessionData.room.secondsPerList)}</span>
                   </p>
                   <p>{sessionData.room.predictionsPerList === 0
                     ? "Predictions are off for this room."
+                    : quick ? `Guesses per list · ${sessionData.room.predictionsPerList}`
                     : `Guesses per other player’s list · ${sessionData.room.predictionsPerList}`}
-                    {sessionData.room.predictionsPerList > 0 && sessionData.players.length > 1 &&
+                    {!quick && sessionData.room.predictionsPerList > 0 && sessionData.players.length > 1 &&
                       ` (up to ${sessionData.room.predictionsPerList * (sessionData.players.length - 1)} total with this group)`}
                   </p>
                 </div>
               )}
-              {!sessionData.room.canStart && (
+              {!sessionData.room.canStart && !(quick && quickCreators.some(player => !player.connected)) && (
                 <p>{telephone && sessionData.players.length < 3
                   ? "Telephone needs at least 3 players."
-                  : (roles ? onlineCount : sessionData.players.length) < 2 ? "Invite one more player to start."
+                  : titleFight && onlineCount < 3 ? "Title Fight needs at least 3 online players."
+                  : titleFight && sessionData.currentPlayer.isHost ? "Choose a judge or select Random to start."
+                  : (roles || quick ? onlineCount : sessionData.players.length) < 2 ? "Invite one more player to start."
                   : roles && sessionData.currentPlayer.isHost ? "Choose a connected judge and list creator to start."
                   : "Waiting for the host to start."}</p>
               )}
@@ -1015,6 +999,10 @@ function AppContent() {
               {!player.connected && <p>Offline</p>}
               {player.id === judge?.id && <p>Judge{judge.id === creator?.id && " · List creator"}</p>}
               {player.id === creator?.id && player.id !== judge?.id && <p>List creator</p>}
+              {quick && creatorIds.includes(player.id) && <p>List creator</p>}
+              {view?.kind === "titleFight" && player.id !== judge?.id && (
+                <p>{view.readyIds.includes(player.id) ? "Locked in" : sessionData.room.phase === "voting" ? "Voting" : "Writing"}</p>
+              )}
               {guessing && player.id !== judge?.id && <p>{player.peerSubmittedCount ? "Submitted" : "Guessing"}</p>}
               {sessionData.view.kind === "concepts" && <p>{player.ideasReady ? "Ready" : "Adding ideas"}</p>}
               {player.telephoneReady !== undefined && (
@@ -1022,8 +1010,16 @@ function AppContent() {
               )}
               {!roles && !telephone && sessionData.view.kind !== "lobby" && sessionData.view.kind !== "concepts" && (
                 <div className="player-card-stats">
-                  <p>Own list: {player.selfSubmitted ? "Submitted" : "Not submitted"}</p>
-                  <p>Peer answers: {player.peerSubmittedCount}/{player.peerTotalCount}</p>
+                  {quick ? (
+                    sessionData.room.phase === "authoring"
+                      ? <p>{!creatorIds.includes(player.id) ? "Waiting to rank" : player.selfSubmitted ? "Submitted" : "Creating"}</p>
+                      : <p>Ranked {player.peerSubmittedCount + Number(player.selfSubmitted)} of {player.peerTotalCount + Number(player.selfSubmitted)}</p>
+                  ) : (
+                    <>
+                      <p>Own list: {player.selfSubmitted ? "Submitted" : "Not submitted"}</p>
+                      <p>Peer answers: {player.peerSubmittedCount}/{player.peerTotalCount}</p>
+                    </>
+                  )}
                 </div>
               )}
             </article>
@@ -1068,7 +1064,42 @@ function AppContent() {
         />
       )}
 
-      {view?.kind === "answerKeyWaiting" && (
+      {view?.kind === "quickClassicWaiting" && (
+        <section className="panel stack">
+          <p className="eyebrow">Quick Classic</p>
+          <h2>{quickCreators.length === 1 ? `${quickCreators[0].username} is creating the list` : "Waiting for the creators"}</h2>
+          {quickCreators.length > 1 && (
+            <p>{quickCreators.filter(player => player.selfSubmitted).length} of {quickCreators.length} lists ready · {quickCreators.map(player => player.username).join(", ")}</p>
+          )}
+          <p>You’ll rank {quickCreators.length === 1 ? "the list when it’s ready" : "every list once the creators finish"}.</p>
+        </section>
+      )}
+
+      {view?.kind === "titleFight" && judge && (
+        <TitleFightTurn key={view.phaseId} playerId={sessionData.currentPlayer.id} view={view} judge={judge.username}
+          isJudge={sessionData.currentPlayer.id === judge.id} voting={sessionData.room.phase === "voting"}
+          playerCount={sessionData.players.length} busy={actionBusy || reconnecting}
+          session={session} onRefresh={() => refreshSession(session)}
+          board={<TierBoardEditor {...view.board} title="" hideHeader readOnly />} />
+      )}
+
+      {view?.kind === "titleFightResults" && (
+        <TitleFightResults standings={view.standings} playerId={sessionData.currentPlayer.id}
+          awards={sessionData.room.phase === "awards"} busy={actionBusy || reconnecting}
+          host={sessionData.currentPlayer.isHost} onReturnToLobby={confirmReturnToLobby}
+          onAdvance={() => runRoomAction(() => advanceReview(session), "review:advanced")}
+          board={<TierBoardEditor {...view.board} title="" hideHeader readOnly />} />
+      )}
+
+      {view?.kind === "answerKeyWaiting" && titleFight && (
+        <section className="panel stack">
+          <p className="eyebrow">Title Fight</p>
+          <h2>{judge?.username} is creating the list</h2>
+          <p>You’ll see the rankings with the title hidden. Write a convincing decoy, then pick the real title.</p>
+        </section>
+      )}
+
+      {view?.kind === "answerKeyWaiting" && !titleFight && (
         <section className="panel stack">
           <p className="eyebrow">Answer Key</p>
           <h2>{judging ? `${judge?.username} is ranking the list` : `${creator?.username} is creating the list`}</h2>
@@ -1091,7 +1122,7 @@ function AppContent() {
           key={phaseTimer.id}
           timer={phaseTimer}
           guessing={Boolean(guessing)}
-          creating={sessionData.view.kind === "authoring"}
+          creating={sessionData.room.phase === "authoring"}
           finished={sessionData.view.kind === "authoring" ? sessionData.view.submitted : !currentPeerList}
           host={sessionData.currentPlayer.isHost}
           busy={actionBusy}
@@ -1106,15 +1137,19 @@ function AppContent() {
         <section className="content-grid">
           <section className="panel">
             <div className="panel-header">
-              <h2>{roles ? creatingOnly ? "Create the list" : "Set the answer key"
-                : chaos ? "Name and rank your draw" : "Build your tier list"}</h2>
-              {roles ? (
+              <h2>{titleFight ? "Create the secret title and rank your list" : roles ? creatingOnly ? "Create the list" : "Set the answer key"
+                : chaos ? "Name and rank your draw" : quick ? "You’re a creator" : "Build your tier list"}</h2>
+              {titleFight ? (
+                <p className="hint">Players will see your rankings and write fake titles. You earn 100 points for every player who spots yours.</p>
+              ) : roles ? (
                 <p className="hint">{creatingOnly
                   ? `Write the title, tiers, and items. ${judge?.username} will rank them, then you’ll get to guess.`
                   : "You’re the judge. Rank every item honestly so your friends can try to read your mind."}</p>
               ) : (
                 <p className="hint">
-                  {sessionData.view.readyCount}/{sessionData.view.totalCount} players have submitted.
+                  {quick
+                    ? `Create and rank your list. ${sessionData.view.readyCount} of ${sessionData.view.totalCount} ready.`
+                    : `${sessionData.view.readyCount}/${sessionData.view.totalCount} players have submitted.`}
                 </p>
               )}
             </div>
@@ -1122,7 +1157,8 @@ function AppContent() {
             {sessionData.view.submitted ? (
               <div className="stack">
                 <h3>Your list is in.</h3>
-                <p>You are locked in for now. We'll move to peer answers when every player has submitted their own list.</p>
+                <p>{quick ? "Waiting for the other creators to finish."
+                  : "You are locked in for now. We'll move to peer answers when every player has submitted their own list."}</p>
               </div>
             ) : (
               <div className="stack">
@@ -1243,7 +1279,7 @@ function AppContent() {
                   requiresRanking={!creatingOnly}
                   busy={actionBusy}
                   onSubmit={list => runRoomAction(() => submitOwnDraft(session, list), "tierlist:submitted")}
-                  label={roles ? creatingOnly ? "Send to judge" : "Lock in answer key" : "Submit Tier List"}
+                  label={titleFight ? "Lock in title and rankings" : roles ? creatingOnly ? "Send to judge" : "Lock in answer key" : "Submit Tier List"}
                 />
               </div>
             )}
@@ -1264,8 +1300,10 @@ function AppContent() {
                   </>
                 ) : (
                   <>
-                    <p className="eyebrow">Rank your friends’ lists</p>
-                    <h2>{sessionData.view.completedCount} of {sessionData.view.totalCount} lists ranked</h2>
+                    <p className="eyebrow">{quick ? "Quick Classic" : "Rank your friends’ lists"}</p>
+                    <h2>{quick && sessionData.view.waiting
+                      ? "Your rankings are in"
+                      : `${sessionData.view.completedCount} of ${sessionData.view.totalCount} ${sessionData.view.totalCount === 1 ? "list" : "lists"} ranked`}</h2>
                   </>
                 )}
               </div>

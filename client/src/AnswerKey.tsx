@@ -3,7 +3,8 @@ import type { AnswerKeyRoles, AnswerKeyScore, PlayerSummary, SessionResponse } f
 
 export const endGuessingMessage = "End guessing for everyone? Only guesses already submitted will count.";
 
-export function AnswerKeyLobby({ roles, players, host, busy, onChange }: {
+export function AnswerKeyLobby({ roles, players, host, busy, onChange, titleFight }: {
+  titleFight?: boolean;
   roles: AnswerKeyRoles;
   players: PlayerSummary[];
   host: boolean;
@@ -26,8 +27,18 @@ export function AnswerKeyLobby({ roles, players, host, busy, onChange }: {
   ));
   return (
     <section className="chaos-info">
-      <h3>Answer Key</h3>
-      <p>The judge ranks one list in private. Everyone else guesses those rankings. Faster submissions break ties.</p>
+      {titleFight ? (
+        <>
+          <h3>Title Fight · 3+ players</h3>
+          <p>The judge creates and ranks one list. Everyone else sees the rankings, writes a decoy title and votes for the real one.</p>
+          <p><strong>100 points</strong> for guessing right and for each player you fool. The judge earns 100 per correct guess.</p>
+        </>
+      ) : (
+        <>
+          <h3>Answer Key</h3>
+          <p>The judge ranks one list in private. Everyone else guesses those rankings. Faster submissions break ties.</p>
+        </>
+      )}
       <div className="builder-grid">
         <label className="field">
           <span>Judge</span>
@@ -37,14 +48,14 @@ export function AnswerKeyLobby({ roles, players, host, busy, onChange }: {
             {options}
           </select>
         </label>
-        <label className="field">
+        {!titleFight && <label className="field">
           <span>List creator</span>
           <select disabled={!host || busy} value={roles.creatorId ?? ""} onChange={event => update({ creatorId: event.target.value || null })}>
             <option value="">Same as judge</option>
             <option value="random">Random</option>
             {options}
           </select>
-        </label>
+        </label>}
       </div>
       {random && (
         <p>{roles.creatorId === null

@@ -105,6 +105,24 @@ export async function controlTimer(session: StoredSession, phaseId: string, acti
   );
 }
 
+export type TitleFightMove = { action: "draft" | "bluff"; title: string } | { action: "vote"; choiceId: string };
+
+export function playTitleFight(session: StoredSession, phaseId: string, move: TitleFightMove) {
+  return request<{ ok: true }>(
+    `/api/rooms/${session.roomCode}/title-fight`,
+    { method: "POST", body: JSON.stringify({ phaseId, ...move }) },
+    session.playerToken
+  );
+}
+
+export function setQuickCreators(session: StoredSession, creatorIds: string[]) {
+  return request<{ ok: true }>(
+    `/api/rooms/${session.roomCode}/quick-classic/creators`,
+    { method: "PUT", body: JSON.stringify({ creatorIds }) },
+    session.playerToken
+  );
+}
+
 export function setAnswerKeyRoles(session: StoredSession, roles: AnswerKeyRoles) {
   return request<{ ok: true }>(
     `/api/rooms/${session.roomCode}/answer-key/roles`,

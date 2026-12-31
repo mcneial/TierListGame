@@ -1,5 +1,5 @@
-export type GameMode = "classic" | "chaos" | "telephone" | "answerKey";
-export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "judging" | "peerAnswering" | "predictions" | "review" | "awards";
+export type GameMode = "classic" | "quickClassic" | "chaos" | "telephone" | "answerKey" | "titleFight";
+export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "judging" | "bluffing" | "voting" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface PlayerSummary {
   id: string;
@@ -153,6 +153,7 @@ export interface PhaseTimer {
 }
 
 export interface RoomSettings {
+  maxLists?: number;
   maxPlayers: number;
   gameMode: GameMode;
   predictionsPerList: number;
@@ -160,11 +161,28 @@ export interface RoomSettings {
   secondsPerList: number;
 }
 
+export interface TitleFightBoard {
+  tiers: string[];
+  options: string[];
+  placements: Array<number | null>;
+}
+
+export interface TitleFightResult {
+  playerId: string;
+  username: string;
+  title: string;
+  real: boolean;
+  voters: string[];
+  correct: boolean;
+  points: number;
+}
+
 export interface SessionResponse {
   aiEnabled?: boolean;
   room: RoomSettings & {
     code: string;
     answerKey?: AnswerKeyRoles;
+    quickCreatorIds?: string[];
     timer: PhaseTimer | null;
     phase: RoomPhase;
     canStart: boolean;
@@ -212,6 +230,23 @@ export interface SessionResponse {
         ranker: string;
         titleWriter: string;
         title: string | null;
+      }
+    | {
+        kind: "quickClassicWaiting";
+      }
+    | {
+        kind: "titleFight";
+        phaseId: string;
+        board: TitleFightBoard;
+        readyIds: string[];
+        draft: string;
+        choices: { id: string; title: string }[];
+        vote: string | null;
+      }
+    | {
+        kind: "titleFightResults";
+        board: TitleFightBoard;
+        standings: TitleFightResult[];
       }
     | {
         kind: "answerKeyWaiting";

@@ -5,7 +5,11 @@ import type { AnswerKeyScore, Player, Prediction, PredictorScore, Room, RoundSta
 export function createPredictions(room: Room, round: RoundState) {
   const { players, predictionsPerList } = room;
   // Use the same prediction count on every list.
-  const lists = Object.values(round.authoredListsByPlayerId);
+  // Quick Classic can have just one list. Include its creator as a predictor,
+  // but skip lists where a timer left no other submitted answer to predict.
+  const quick = room.gameMode === "quickClassic";
+  const lists = Object.values(round.authoredListsByPlayerId).filter(list =>
+    !quick || Object.keys(round.answersByAuthorId[list.authorId]).length > 1);
   const count = Math.min(predictionsPerList, ...lists.map(list => {
     const targetCount = Object.keys(round.answersByAuthorId[list.authorId]).length;
     return list.options.length * Math.max(1, targetCount - 1);
@@ -16,7 +20,7 @@ export function createPredictions(room: Room, round: RoundState) {
   }
 
   // Players whose own draft was skipped still get the same number of guesses.
-  const listsPerPlayer = Math.max(0, lists.length - 1);
+  const listsPerPlayer = quick ? lists.length : Math.max(0, lists.length - 1);
   for (const list of shuffle(lists)) {
     const author = players.find(player => player.id === list.authorId)!;
     const answers = round.answersByAuthorId[list.authorId];
@@ -24,7 +28,7 @@ export function createPredictions(room: Room, round: RoundState) {
     const targets = shuffle(players.filter(target => answers[target.id]?.submitted));
     const items = targets.map(() => shuffle(list.options.map((_, index) => index)));
     for (const player of players) {
-      if (player.id === author.id || queues[player.id].length >= listsPerPlayer * count) {
+      if ((!quick && player.id === author.id) || queues[player.id].length >= listsPerPlayer * count) {
         continue;
       }
       const eligible = targets.filter(target => target.id !== player.id);

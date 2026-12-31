@@ -11,8 +11,8 @@ export const MAX_OPTIONS = 100;
 export const MIN_TIERS = 2;
 export const MAX_TIERS = 10;
 
-export type GameMode = "classic" | "chaos" | "telephone" | "answerKey";
-export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "judging" | "peerAnswering" | "predictions" | "review" | "awards";
+export type GameMode = "classic" | "quickClassic" | "chaos" | "telephone" | "answerKey" | "titleFight";
+export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "judging" | "bluffing" | "voting" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface Player {
   id: string;
@@ -72,6 +72,11 @@ export interface RoundState {
   randomRoleSettings?: AnswerKeyRoles;
   guessOrder?: string[];
   guessPauseMs?: number;
+  titleFight?: {
+    drafts: Record<string, string>;
+    entries: { id: string; playerId: string; title: string }[];
+    votes: Record<string, string>;
+  };
   telephone?: { lists: TelephoneList[]; revealed: boolean };
   conceptsByPlayerId: Record<string, string[]>;
   phaseId: string;
@@ -92,6 +97,9 @@ export interface Room {
   // Absolute cleanup deadline for a room with no connected sockets.
   expiresAt?: number;
   answerKey?: AnswerKeyRoles;
+  maxLists?: number;
+  // Named lobby picks only. The round's drafts capture the actual draw.
+  quickCreatorIds?: string[];
   gameMode: GameMode;
   code: string;
   hostPlayerId: string;
@@ -233,12 +241,30 @@ export interface PhaseTimer {
   active: { username: string; deadline: number }[];
 }
 
+export interface TitleFightBoard {
+  tiers: string[];
+  options: string[];
+  placements: Array<number | null>;
+}
+
+export interface TitleFightResult {
+  playerId: string;
+  username: string;
+  title: string;
+  real: boolean;
+  voters: string[];
+  correct: boolean;
+  points: number;
+}
+
 export interface SessionResponse {
   room: {
     code: string;
     maxPlayers: number;
     gameMode: GameMode;
     answerKey?: AnswerKeyRoles;
+    maxLists?: number;
+    quickCreatorIds?: string[];
     predictionsPerList: number;
     authoringSeconds: number;
     secondsPerList: number;
@@ -289,6 +315,23 @@ export interface SessionResponse {
         ranker: string;
         titleWriter: string;
         title: string | null;
+      }
+    | {
+        kind: "quickClassicWaiting";
+      }
+    | {
+        kind: "titleFight";
+        phaseId: string;
+        board: TitleFightBoard;
+        readyIds: string[];
+        draft: string;
+        choices: { id: string; title: string }[];
+        vote: string | null;
+      }
+    | {
+        kind: "titleFightResults";
+        board: TitleFightBoard;
+        standings: TitleFightResult[];
       }
     | {
         kind: "answerKeyWaiting";
