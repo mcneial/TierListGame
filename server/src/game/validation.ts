@@ -35,7 +35,13 @@ export const timerActionSchema = z.object({
 
 const timerSeconds = z.number().int().min(0).max(3600).default(0);
 
+export const conceptsSchema = z.object({
+  phaseId: z.string().uuid(),
+  concepts: z.array(trimmedString(MAX_OPTION_TEXT_LENGTH, "Concept")).max(MAX_OPTIONS)
+});
+
 export const createRoomSchema = z.object({
+  gameMode: z.enum(["classic", "chaos"]).default("classic"),
   authoringSeconds: timerSeconds,
   secondsPerList: timerSeconds,
   predictionsPerList: z.number().int().min(0).max(5).default(1),

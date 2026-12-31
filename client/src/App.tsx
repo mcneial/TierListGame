@@ -13,6 +13,7 @@ import {
   savePeerAnswer,
   saveReviewAnswer,
   startGame,
+  submitConcepts,
   submitPrediction,
   submitOwnDraft,
   submitPeerAnswer
@@ -20,6 +21,7 @@ import {
 import { createDefaultDraft, ensurePlacementLength, normalizeDraft, serializeDraftForAutosave } from "./draftUtils";
 import { clearStoredSession, loadStoredSession, saveStoredSession } from "./storage";
 import type {
+  GameMode,
   PhaseTimer,
   PredictionPrompt,
   AnswerView,
@@ -45,6 +47,8 @@ function formatPhaseLabel(phase: SessionResponse["room"]["phase"]) {
   switch (phase) {
     case "lobby":
       return "Lobby";
+    case "concepts":
+      return "Idea pool";
     case "authoring":
       return "Authoring";
     case "peerAnswering":
@@ -277,6 +281,7 @@ function AppContent() {
   const [error, setError] = useState<string | null>(null);
   const [hostPassword, setHostPassword] = useState("");
   const [hostUsername, setHostUsername] = useState("");
+  const [gameMode, setGameMode] = useState<GameMode>("classic");
   const [hostPlayerCount, setHostPlayerCount] = useState(6);
   const [authoringSeconds, setAuthoringSeconds] = useState(0);
   const [secondsPerList, setSecondsPerList] = useState(0);
@@ -510,7 +515,7 @@ function AppContent() {
     setActionBusy(true);
     setError(null);
     try {
-      const nextSession = await createRoom(hostUsername, hostPlayerCount, predictionsPerList, authoringSeconds, secondsPerList);
+      const nextSession = await createRoom(hostUsername, hostPlayerCount, predictionsPerList, authoringSeconds, secondsPerList, gameMode);
       await persistNewSession(nextSession);
     } catch (caughtError) {
       setError(caughtError instanceof ApiError ? caughtError.message : "Could not create room.");
@@ -668,6 +673,18 @@ function AppContent() {
                     onChange={(event) => setHostPlayerCount(clamp(Number(event.target.value) || 2, 2, MAX_ROOM_PLAYERS))}
                   />
                 </label>
+                <label className="field">
+                  <span>Game mode</span>
+                  <select value={gameMode} onChange={event => setGameMode(event.target.value === "chaos" ? "chaos" : "classic")}>
+                    <option value="classic">Classic</option>
+                    <option value="chaos">Chaos Mode</option>
+                  </select>
+                  <small>
+                    {gameMode === "chaos"
+                      ? "Everyone contributes ideas, then gets 5–10 random items to name and rank. The creation timer starts after the draw."
+                      : "Each player writes and ranks their own list."}
+                  </small>
+                </label>
                 <div className="timer-settings">
                   <TimerSetting label="Creation timer" seconds={authoringSeconds} onChange={setAuthoringSeconds} />
                   <TimerSetting label="Answer timer per list" seconds={secondsPerList} onChange={setSecondsPerList} />
@@ -733,6 +750,67 @@ function AppContent() {
   }
 
   const phaseTimer = sessionData.room.timer;
+  const chaos = sessionData.room.gameMode === "chaos";
+  const tierEditor = canEditList && (
+    <div className="subpanel">
+      <div className="subpanel-header">
+        <h3>Tiers</h3>
+        <button
+          type="button"
+          className="ghost-button"
+          onClick={() =>
+            updateAuthoringDraft((draft) => ({
+              ...draft,
+              tiers: [...draft.tiers, `Tier ${draft.tiers.length + 1}`]
+            }))
+          }
+          disabled={authoringDraft.tiers.length >= (chaos ? authoringDraft.options.length : 10)}
+        >
+          Add tier
+        </button>
+      </div>
+      {authoringDraft.tiers.map((tier, index) => (
+        <div className="inline-editor" key={`tier-${index}`}>
+          <input
+            aria-label={`Tier ${index + 1}`}
+            value={tier}
+            maxLength={64}
+            onChange={(event) =>
+              updateAuthoringDraft((draft) => ({
+                ...draft,
+                tiers: draft.tiers.map((entry, tierIndex) => (tierIndex === index ? event.target.value : entry))
+              }))
+            }
+          />
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() =>
+              updateAuthoringDraft((draft) => {
+                if (draft.tiers.length <= 2) {
+                  return draft;
+                }
+                const tiers = draft.tiers.filter((_, tierIndex) => tierIndex !== index);
+                const placements = draft.placements.map((placement) => {
+                  if (placement === null) {
+                    return null;
+                  }
+                  if (placement === index) {
+                    return null;
+                  }
+                  return placement > index ? placement - 1 : placement;
+                });
+                return { ...draft, tiers, placements };
+              })
+            }
+            disabled={authoringDraft.tiers.length <= 2}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+    </div>
+  );
 
   return (
     <main className="shell room-shell">
@@ -758,6 +836,12 @@ function AppContent() {
             <h2>Share the room code</h2>
             <strong className="lobby-code">{sessionData.room.code}</strong>
           </div>
+          {chaos && (
+            <div className="chaos-info">
+              <h3>Chaos Mode</h3>
+              <p>Everyone adds ideas to a shared pool. You’ll get 5–10 random items to turn into a tier list.</p>
+            </div>
+          )}
           <p className="hint">
             {sessionData.room.predictionsPerList === 0
               ? "Predictions are off for this room."
@@ -797,7 +881,8 @@ function AppContent() {
                 {player.isHost && <span className="pill accent">Host</span>}
               </div>
               {!player.connected && <p>Offline</p>}
-              {sessionData.view.kind !== "lobby" && (
+              {sessionData.view.kind === "concepts" && <p>{player.ideasReady ? "Ready" : "Adding ideas"}</p>}
+              {sessionData.view.kind !== "lobby" && sessionData.view.kind !== "concepts" && (
                 <div className="player-card-stats">
                   <p>Own list: {player.selfSubmitted ? "Submitted" : "Not submitted"}</p>
                   <p>Peer answers: {player.peerSubmittedCount}/{player.peerTotalCount}</p>
@@ -807,6 +892,19 @@ function AppContent() {
           ))}
         </div>
       </details>
+
+      {sessionData.view.kind === "concepts" && (
+        <ConceptRound
+          key={sessionData.view.phaseId}
+          view={sessionData.view}
+          playerCount={sessionData.players.length}
+          busy={actionBusy}
+          onReady={(phaseId, concepts) => runRoomAction(
+            () => submitConcepts(session, phaseId, concepts),
+            "concepts:submitted"
+          )}
+        />
+      )}
 
       {phaseTimer && (
         <PhaseClock
@@ -827,7 +925,7 @@ function AppContent() {
         <section className="content-grid">
           <section className="panel">
             <div className="panel-header">
-              <h2>Build your tier list</h2>
+              <h2>{chaos ? "Name and rank your draw" : "Build your tier list"}</h2>
               <p className="hint">
                 {sessionData.view.readyCount}/{sessionData.view.totalCount} players have submitted.
               </p>
@@ -840,125 +938,84 @@ function AppContent() {
               </div>
             ) : (
               <div className="stack">
+                {chaos && (
+                  <div className="chaos-info">
+                    <p className="eyebrow">Your draw · {sessionData.view.draft.options.length} items</p>
+                    <ul className="chaos-items">
+                      {sessionData.view.draft.options.map(item => <li key={item}>{item}</li>)}
+                    </ul>
+                    <p>Choose a theme that fits these items. Give the list a title and rank each one below.</p>
+                  </div>
+                )}
                 <label className="field">
                   <span>Tier list title</span>
                   <input
+                    placeholder={chaos ? "What are you ranking them by?" : undefined}
                     value={authoringDraft.title}
                     onChange={(event) => updateAuthoringDraft((draft) => ({ ...draft, title: event.target.value }))}
                     maxLength={80}
                   />
                 </label>
 
-                <div className="builder-grid">
-                  <div className="subpanel">
-                    <div className="subpanel-header">
-                      <h3>Tiers</h3>
-                      <button
-                        type="button"
-                        className="ghost-button"
-                        onClick={() =>
-                          updateAuthoringDraft((draft) => ({
-                            ...draft,
-                            tiers: draft.tiers.length >= 10 ? draft.tiers : [...draft.tiers, `Tier ${draft.tiers.length + 1}`]
-                          }))
-                        }
-                        disabled={authoringDraft.tiers.length >= 10}
-                      >
-                        Add tier
-                      </button>
-                    </div>
-                    {authoringDraft.tiers.map((tier, index) => (
-                      <div className="inline-editor" key={`tier-${index}`}>
-                        <input
-                          aria-label={`Tier ${index + 1}`}
-                          value={tier}
-                          maxLength={64}
-                          onChange={(event) =>
-                            updateAuthoringDraft((draft) => ({
-                              ...draft,
-                              tiers: draft.tiers.map((entry, tierIndex) => (tierIndex === index ? event.target.value : entry))
-                            }))
-                          }
-                        />
-                        <button
-                          type="button"
-                          className="ghost-button"
-                          onClick={() =>
-                            updateAuthoringDraft((draft) => {
-                              if (draft.tiers.length <= 2) {
-                                return draft;
-                              }
-                              const tiers = draft.tiers.filter((_, tierIndex) => tierIndex !== index);
-                              const placements = draft.placements.map((placement) => {
-                                if (placement === null) {
-                                  return null;
-                                }
-                                if (placement === index) {
-                                  return null;
-                                }
-                                return placement > index ? placement - 1 : placement;
-                              });
-                              return { ...draft, tiers, placements };
-                            })
-                          }
-                          disabled={authoringDraft.tiers.length <= 2}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="subpanel">
-                    <div className="subpanel-header">
-                      <h3>Options</h3>
-                      <button
-                        type="button"
-                        className="ghost-button"
-                        onClick={() =>
-                          updateAuthoringDraft((draft) => ({
-                            ...draft,
-                            options: [...draft.options, ""],
-                            placements: [...draft.placements, null]
-                          }))
-                        }
-                        disabled={authoringDraft.options.length >= 100}
-                      >
-                        Add option
-                      </button>
-                    </div>
-                    {authoringDraft.options.map((option, index) => (
-                      <div className="inline-editor" key={`option-${index}`}>
-                        <textarea
-                          aria-label={`Option ${index + 1}`}
-                          value={option}
-                          maxLength={120}
-                          rows={2}
-                          onChange={(event) =>
-                            updateAuthoringDraft((draft) => ({
-                              ...draft,
-                              options: draft.options.map((entry, optionIndex) => (optionIndex === index ? event.target.value : entry))
-                            }))
-                          }
-                        />
+                {chaos ? (
+                  <details className="chaos-tiers">
+                    <summary>Customize tiers</summary>
+                    {tierEditor}
+                  </details>
+                ) : (
+                  <div className="builder-grid">
+                    {tierEditor}
+                    <div className="subpanel">
+                      <div className="subpanel-header">
+                        <h3>Options</h3>
                         <button
                           type="button"
                           className="ghost-button"
                           onClick={() =>
                             updateAuthoringDraft((draft) => ({
                               ...draft,
-                              options: draft.options.filter((_, optionIndex) => optionIndex !== index),
-                              placements: draft.placements.filter((_, placementIndex) => placementIndex !== index)
+                              options: [...draft.options, ""],
+                              placements: [...draft.placements, null]
                             }))
                           }
-                          disabled={authoringDraft.options.length <= authoringDraft.tiers.length}
+                          disabled={authoringDraft.options.length >= 100}
                         >
-                          Remove
+                          Add option
                         </button>
                       </div>
-                    ))}
+                      {authoringDraft.options.map((option, index) => (
+                        <div className="inline-editor" key={`option-${index}`}>
+                          <textarea
+                            aria-label={`Option ${index + 1}`}
+                            value={option}
+                            maxLength={120}
+                            rows={2}
+                            onChange={(event) =>
+                              updateAuthoringDraft((draft) => ({
+                                ...draft,
+                                options: draft.options.map((entry, optionIndex) => (optionIndex === index ? event.target.value : entry))
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="ghost-button"
+                            onClick={() =>
+                              updateAuthoringDraft((draft) => ({
+                                ...draft,
+                                options: draft.options.filter((_, optionIndex) => optionIndex !== index),
+                                placements: draft.placements.filter((_, placementIndex) => placementIndex !== index)
+                              }))
+                            }
+                            disabled={authoringDraft.options.length <= authoringDraft.tiers.length}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <TierBoardEditor
                   title={authoringDraft.title || "Untitled tier list"}
@@ -1270,6 +1327,76 @@ function durationLabel(seconds: number) {
     return "Off";
   }
   return seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} sec`;
+}
+
+function ConceptRound({ view, playerCount, busy, onReady }: {
+  view: Extract<SessionResponse["view"], { kind: "concepts" }>;
+  playerCount: number;
+  busy: boolean;
+  onReady: (phaseId: string, concepts: string[]) => Promise<void>;
+}) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    setText("");
+  }, [view.ready, view.concepts.length]);
+
+  const ideas = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const tooLong = ideas.some(idea => idea.length > 120);
+  const total = new Set([...view.concepts, ...ideas].map(idea => idea.replace(/\s+/g, " ").toLowerCase())).size;
+  const tooMany = total > 100 || ideas.length > 100;
+  const remaining = Math.max(0, 5 - view.poolSize);
+  const waiting = view.ready && remaining === 0;
+  const canAdd = view.concepts.length < 100;
+
+  return (
+    <section className="panel stack chaos-panel">
+      <div className="panel-header">
+        <p className="eyebrow">Chaos Mode</p>
+        <span className="pill">{view.readyCount} / {playerCount} ready</span>
+      </div>
+      <h2>{waiting ? "You’re ready." : "Fill the idea pool"}</h2>
+      <p>{waiting
+        ? "Your draw will appear here as soon as everyone is ready."
+        : "Add as many funny or interesting ideas as you can think of. Anything goes."}</p>
+      <div className="chaos-info" role="status">
+        <strong>{view.poolSize} distinct {view.poolSize === 1 ? "idea" : "ideas"} in the pool</strong>
+        <p>{remaining
+          ? `We need ${remaining} more to deal. Anyone can add ideas.`
+          : "When everyone is ready, you’ll each get 5–10 random items to name and rank."}</p>
+      </div>
+      {canAdd && !waiting && (
+        <>
+          <label className="field">
+            <span>One idea per line</span>
+            <textarea
+              rows={6}
+              value={text}
+              onChange={event => setText(event.target.value)}
+              placeholder={"An angry goose\nAirport sushi\nThe last slice of pizza"}
+              disabled={busy}
+            />
+            <small>{total} / 100 ideas · 120 characters each</small>
+          </label>
+          {tooLong && <p role="alert">Keep each idea to 120 characters or fewer.</p>}
+          {tooMany && <p role="alert">You can add up to 100 ideas per round.</p>}
+          <button
+            type="button"
+            className="primary-button"
+            disabled={busy || tooLong || tooMany || (view.ready && total === view.concepts.length)}
+            onClick={() => onReady(view.phaseId, ideas)}
+          >
+            {view.ready ? "Add more ideas" : ideas.length ? "Submit ideas and mark ready" : "Ready without adding ideas"}
+          </button>
+        </>
+      )}
+      {view.concepts.length > 0 && (
+        <details>
+          <summary>Your submitted ideas ({view.concepts.length})</summary>
+          <ul>{view.concepts.map(idea => <li key={idea}>{idea}</li>)}</ul>
+        </details>
+      )}
+    </section>
+  );
 }
 
 function TimerSetting({ label, seconds, onChange }: {

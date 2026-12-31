@@ -1,3 +1,4 @@
+import type { GameMode } from "./types";
 import type { AnswerView, SessionResponse, StoredSession, TierListDraftPayload } from "./types";
 
 export class ApiError extends Error {
@@ -46,11 +47,12 @@ export async function createRoom(
   maxPlayers: number,
   predictionsPerList = 1,
   authoringSeconds = 0,
-  secondsPerList = 0
+  secondsPerList = 0,
+  gameMode: GameMode = "classic"
 ) {
   return request<StoredSession>("/api/rooms", {
     method: "POST",
-    body: JSON.stringify({ username, maxPlayers, predictionsPerList, authoringSeconds, secondsPerList })
+    body: JSON.stringify({ username, maxPlayers, predictionsPerList, authoringSeconds, secondsPerList, gameMode })
   });
 }
 
@@ -73,6 +75,14 @@ export async function joinRoom(roomCode: string, username: string) {
 
 export async function getSession({ roomCode, playerToken }: StoredSession) {
   return request<SessionResponse>(`/api/rooms/${roomCode}/session`, {}, playerToken);
+}
+
+export async function submitConcepts(session: StoredSession, phaseId: string, concepts: string[]) {
+  return request<{ ok: true }>(
+    `/api/rooms/${session.roomCode}/concepts`,
+    { method: "POST", body: JSON.stringify({ phaseId, concepts }) },
+    session.playerToken
+  );
 }
 
 export async function controlTimer(session: StoredSession, phaseId: string, action: "extend" | "end") {

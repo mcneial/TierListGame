@@ -1294,3 +1294,58 @@ button.option-chip {
     font-size: .93rem;
   }
 }
+
+.chaos-panel {
+  width: min(100%, 680px);
+  justify-self: center;
+}
+
+.chaos-panel .panel-header {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.chaos-panel textarea {
+  line-height: 1.6;
+  min-height: 145px;
+}
+
+.chaos-panel summary,
+.chaos-tiers summary {
+  color: #ffda78;
+  cursor: pointer;
+  padding-block: 12px;
+  font-weight: 600;
+}
+
+.chaos-info {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  background: #ffbd5310;
+  border: 1px solid #ffbd5344;
+  border-radius: 16px;
+}
+
+.chaos-info strong {
+  color: #ffda78;
+}
+
+.chaos-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chaos-items li {
+  max-width: 100%;
+  border-radius: 10px;
+  background: #fff1d010;
+  color: #fff1d0;
+  padding: 6px 10px;
+}

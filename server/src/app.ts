@@ -13,6 +13,7 @@ import {
   reviewAnswerSchema,
   predictionSchema,
   timerActionSchema,
+  conceptsSchema,
   createRoomSchema,
   hostAuthorizationSchema,
   joinRoomSchema,
@@ -86,8 +87,9 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
         return;
       }
 
-      const { username, maxPlayers, predictionsPerList, authoringSeconds, secondsPerList } = createRoomSchema.parse(request.body);
-      const result = store.createRoom(username, maxPlayers, predictionsPerList, { authoringSeconds, secondsPerList });
+      const { username, maxPlayers, predictionsPerList, authoringSeconds, secondsPerList, gameMode } =
+        createRoomSchema.parse(request.body);
+      const result = store.createRoom(username, maxPlayers, predictionsPerList, { authoringSeconds, secondsPerList }, gameMode);
       notifyRoomUpdated(result.room.code, "room:created");
       response.status(201).json({
         roomCode: result.room.code,
@@ -138,6 +140,17 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
     try {
       const room = store.startGame(request.params.code, getPlayerToken(request));
       notifyRoomUpdated(room.code, "game:start");
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/rooms/:code/concepts", (request, response, next) => {
+    try {
+      const { phaseId, concepts } = conceptsSchema.parse(request.body);
+      const room = store.submitConcepts(request.params.code, getPlayerToken(request), phaseId, concepts);
+      notifyRoomUpdated(room.code, "concepts:submitted");
       response.json({ ok: true });
     } catch (error) {
       next(error);

@@ -7,6 +7,7 @@ function createRoomForScoring(): Room {
     code: "TEST",
     hostPlayerId: "a",
     maxPlayers: 3,
+    gameMode: "classic",
     predictionsPerList: 1,
     authoringSeconds: 0,
     secondsPerList: 0,
@@ -19,6 +20,7 @@ function createRoomForScoring(): Room {
     ],
     round: {
       draftsByPlayerId: {},
+      conceptsByPlayerId: {},
       phaseId: "phase",
       authoringDeadline: null,
       answerDeadlines: {},

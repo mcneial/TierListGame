@@ -1,13 +1,6 @@
+import { shuffle } from "./shuffle.js";
 import { randomUUID } from "node:crypto";
 import type { Prediction, PredictorScore, Room, RoundState } from "./types.js";
-
-function shuffle<T>(items: T[]) {
-  for (let i = items.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [items[i], items[j]] = [items[j], items[i]];
-  }
-  return items;
-}
 
 export function createPredictions(room: Room, round: RoundState) {
   const { players, predictionsPerList } = room;

@@ -1,8 +1,11 @@
+import { shuffle } from "./shuffle.js";
 import { randomUUID } from "node:crypto";
 import { createPredictions, predictionResults, scorePredictions } from "./predictions.js";
 import { computeAwards } from "./scoring.js";
 import {
   DEFAULT_TIERS,
+  MAX_OPTIONS,
+  type GameMode,
   MAX_ROOM_PLAYERS,
   MIN_ROOM_PLAYERS,
   ROOM_CODE_ALPHABET,
@@ -23,8 +26,9 @@ interface TimerSettings {
 }
 
 export interface GameStore {
+  submitConcepts(code: string, playerToken: string, phaseId: string, concepts: string[]): Room;
   controlTimer(code: string, playerToken: string, phaseId: string, action: "extend" | "end"): Room;
-  createRoom(hostUsername: string, maxPlayers: number, predictionsPerList?: number, timers?: TimerSettings): RoomMutationResult;
+  createRoom(hostUsername: string, maxPlayers: number, predictionsPerList?: number, timers?: TimerSettings, gameMode?: GameMode): RoomMutationResult;
   joinRoom(code: string, username: string): RoomMutationResult;
   rejoinRoom(code: string, username: string): RoomMutationResult;
   subscribePlayer(code: string, playerToken: string, socketId: string): Room;
@@ -57,6 +61,24 @@ function createError(statusCode: number, code: string, message: string) {
 function normalizeCode(code: string) {
   return code.trim().toUpperCase();
 }
+
+function canJoin(room: Room) {
+  return room.phase === "lobby" || room.phase === "concepts" || (room.phase === "authoring" && room.gameMode === "classic");
+}
+
+function distinctConcepts(items: string[]) {
+  const unique = new Map<string, string>();
+  for (const item of items) {
+    const text = item.trim().replace(/\s+/g, " ");
+    if (text) {
+      unique.set(text.toLowerCase(), text);
+    }
+  }
+  return [...unique.values()];
+}
+
+const MIN_CHAOS_ITEMS = 5;
+const MAX_CHAOS_ITEMS = 10;
 
 function normalizeUsername(username: string) {
   return username.trim();
@@ -98,7 +120,8 @@ export class InMemoryGameStore implements GameStore {
     hostUsername: string,
     maxPlayers: number,
     predictionsPerList = 1,
-    timers: TimerSettings = { authoringSeconds: 0, secondsPerList: 0 }
+    timers: TimerSettings = { authoringSeconds: 0, secondsPerList: 0 },
+    gameMode: GameMode = "classic"
   ): RoomMutationResult {
     if (maxPlayers < MIN_ROOM_PLAYERS || maxPlayers > MAX_ROOM_PLAYERS) {
       throw createError(400, "INVALID_ROOM_SIZE", "Room size is out of range.");
@@ -111,6 +134,7 @@ export class InMemoryGameStore implements GameStore {
       code,
       hostPlayerId: hostId,
       maxPlayers,
+      gameMode,
       predictionsPerList,
       authoringSeconds: timers.authoringSeconds,
       secondsPerList: timers.secondsPerList,
@@ -152,7 +176,7 @@ export class InMemoryGameStore implements GameStore {
       throw createError(400, "ROOM_FULL", "The room is already full.");
     }
 
-    if (!(room.phase === "lobby" || room.phase === "authoring")) {
+    if (!canJoin(room)) {
       throw createError(400, "JOIN_CLOSED", "This room is no longer accepting new players.");
     }
 
@@ -245,12 +269,15 @@ export class InMemoryGameStore implements GameStore {
       throw createError(400, "NOT_ENOUGH_PLAYERS", "You need at least two players to start.");
     }
 
-    room.phase = "authoring";
+    room.phase = room.gameMode === "chaos" ? "concepts" : "authoring";
     room.round = {
+      conceptsByPlayerId: {},
       phaseId: randomUUID(),
-      authoringDeadline: room.authoringSeconds ? Date.now() + room.authoringSeconds * 1000 : null,
+      authoringDeadline: room.phase === "authoring" && room.authoringSeconds ? Date.now() + room.authoringSeconds * 1000 : null,
       answerDeadlines: {},
-      draftsByPlayerId: Object.fromEntries(room.players.map((candidate) => [candidate.id, createInitialDraft()])),
+      draftsByPlayerId: room.phase === "concepts"
+        ? {}
+        : Object.fromEntries(room.players.map(candidate => [candidate.id, createInitialDraft()])),
       authoredListsByPlayerId: {},
       answersByAuthorId: {},
       reviewId: randomUUID(),
@@ -259,6 +286,48 @@ export class InMemoryGameStore implements GameStore {
       currentReviewIndex: 0
     };
 
+    return room;
+  }
+
+  submitConcepts(code: string, playerToken: string, phaseId: string, concepts: string[]) {
+    const room = this.requirePlayerRoom(code, playerToken);
+    const player = this.requirePlayer(room, playerToken);
+    const round = this.requireRound(room);
+    if (room.phase !== "concepts" || round.phaseId !== phaseId) {
+      throw createError(409, "STALE_CONCEPTS", "That idea round has already ended.");
+    }
+
+    const ideas = distinctConcepts([...(round.conceptsByPlayerId[player.id] ?? []), ...concepts]);
+    if (ideas.length > MAX_OPTIONS) {
+      throw createError(400, "TOO_MANY_CONCEPTS", `Each player can add up to ${MAX_OPTIONS} ideas.`);
+    }
+    round.conceptsByPlayerId[player.id] = ideas;
+    if (Object.keys(round.conceptsByPlayerId).length < room.players.length) {
+      return room;
+    }
+
+    const pool = distinctConcepts(Object.values(round.conceptsByPlayerId).flat());
+    if (pool.length < MIN_CHAOS_ITEMS) {
+      return room;
+    }
+
+    // Cycle through one shuffled pool so nobody gets the same item twice.
+    shuffle(pool);
+    const perPlayer = Math.floor(pool.length / room.players.length);
+    const count = Math.max(MIN_CHAOS_ITEMS, Math.min(MAX_CHAOS_ITEMS, perPlayer));
+    for (const [index, candidate] of room.players.entries()) {
+      const options = Array.from({ length: count }, (_, i) => pool[(index * count + i) % pool.length]);
+      const tiers = DEFAULT_TIERS.slice(0, count);
+      round.draftsByPlayerId[candidate.id] = {
+        ...createInitialDraft(),
+        tiers,
+        options,
+        placements: options.map(() => null)
+      };
+    }
+    room.phase = "authoring";
+    round.phaseId = randomUUID();
+    round.authoringDeadline = room.authoringSeconds ? Date.now() + room.authoringSeconds * 1000 : null;
     return room;
   }
 
@@ -276,6 +345,12 @@ export class InMemoryGameStore implements GameStore {
     }
 
     const validated = submit ? tierListSchema.parse(draftInput) : tierListDraftSchema.parse(draftInput);
+    if (room.gameMode === "chaos") {
+      const assigned = round.draftsByPlayerId[player.id].options;
+      if (validated.options.length !== assigned.length || assigned.some((item, index) => item !== validated.options[index])) {
+        throw createError(400, "CHAOS_ITEMS_LOCKED", "Rank the items you were dealt without changing them.");
+      }
+    }
     const normalizedPlacements = validated.placements.slice(0, validated.options.length);
     const draft: AuthoringDraft = {
       title: validated.title,
@@ -729,6 +804,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
       username: player.username,
       isHost: player.isHost,
       connected: player.connected,
+      ideasReady: Boolean(round?.conceptsByPlayerId[player.id]),
       selfSubmitted,
       peerSubmittedCount,
       peerTotalCount
@@ -739,6 +815,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     code: room.code,
     maxPlayers: room.maxPlayers,
     phase: room.phase,
+    gameMode: room.gameMode,
     predictionsPerList: room.predictionsPerList,
     authoringSeconds: room.authoringSeconds,
     secondsPerList: room.secondsPerList,
@@ -746,7 +823,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     canStart: room.phase === "lobby" && currentPlayer.isHost && room.players.length >= 2,
     canAdvanceReview: room.phase === "review" && currentPlayer.isHost,
     hostConnected: room.players.some((player) => player.id === room.hostPlayerId && player.connected),
-    joinAllowed: room.phase === "lobby" || room.phase === "authoring"
+    joinAllowed: canJoin(room)
   } as const;
 
   if (room.phase === "lobby" || !round) {
@@ -759,6 +836,23 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
       },
       players: playerSummaries,
       view: { kind: "lobby" }
+    };
+  }
+
+  if (room.phase === "concepts") {
+    const submissions = round.conceptsByPlayerId;
+    return {
+      room: baseRoom,
+      currentPlayer: { id: currentPlayer.id, username: currentPlayer.username, isHost: currentPlayer.isHost },
+      players: playerSummaries,
+      view: {
+        kind: "concepts",
+        phaseId: round.phaseId,
+        ready: playerId in submissions,
+        readyCount: Object.keys(submissions).length,
+        poolSize: distinctConcepts(Object.values(submissions).flat()).length,
+        concepts: [...(submissions[playerId] ?? [])]
+      }
     };
   }
 

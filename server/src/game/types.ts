@@ -10,7 +10,8 @@ export const MAX_OPTIONS = 100;
 export const MIN_TIERS = 2;
 export const MAX_TIERS = 10;
 
-export type RoomPhase = "lobby" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
+export type GameMode = "classic" | "chaos";
+export type RoomPhase = "lobby" | "concepts" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface Player {
   id: string;
@@ -56,6 +57,7 @@ export interface Prediction extends PredictionPrompt {
 }
 
 export interface RoundState {
+  conceptsByPlayerId: Record<string, string[]>;
   phaseId: string;
   authoringDeadline: number | null;
   answerDeadlines: Record<string, number>;
@@ -70,6 +72,7 @@ export interface RoundState {
 }
 
 export interface Room {
+  gameMode: GameMode;
   code: string;
   hostPlayerId: string;
   maxPlayers: number;
@@ -146,6 +149,7 @@ export interface SerializedPlayerSummary {
   username: string;
   isHost: boolean;
   connected: boolean;
+  ideasReady: boolean;
   selfSubmitted: boolean;
   peerSubmittedCount: number;
   peerTotalCount: number;
@@ -177,6 +181,7 @@ export interface SessionResponse {
   room: {
     code: string;
     maxPlayers: number;
+    gameMode: GameMode;
     predictionsPerList: number;
     authoringSeconds: number;
     secondsPerList: number;
@@ -196,6 +201,14 @@ export interface SessionResponse {
   view:
     | {
         kind: "lobby";
+      }
+    | {
+        kind: "concepts";
+        phaseId: string;
+        concepts: string[];
+        readyCount: number;
+        poolSize: number;
+        ready: boolean;
       }
     | {
         kind: "authoring";

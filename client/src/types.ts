@@ -1,10 +1,12 @@
-export type RoomPhase = "lobby" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
+export type GameMode = "classic" | "chaos";
+export type RoomPhase = "lobby" | "concepts" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface PlayerSummary {
   id: string;
   username: string;
   isHost: boolean;
   connected: boolean;
+  ideasReady: boolean;
   selfSubmitted: boolean;
   peerSubmittedCount: number;
   peerTotalCount: number;
@@ -118,6 +120,7 @@ export interface SessionResponse {
   room: {
     code: string;
     maxPlayers: number;
+    gameMode: GameMode;
     predictionsPerList: number;
     authoringSeconds: number;
     secondsPerList: number;
@@ -137,6 +140,14 @@ export interface SessionResponse {
   view:
     | {
         kind: "lobby";
+      }
+    | {
+        kind: "concepts";
+        phaseId: string;
+        concepts: string[];
+        readyCount: number;
+        poolSize: number;
+        ready: boolean;
       }
     | {
         kind: "authoring";

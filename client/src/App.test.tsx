@@ -108,3 +108,33 @@ test("keeps an expired list editable without showing guests host controls", asyn
   expect(screen.queryByRole("button", { name: "End phase" })).toBeNull();
   expect(screen.getByLabelText("Tier list title")).toBeEnabled();
 });
+
+test("lets players paste concepts and shows the locked draw after everyone is ready", async () => {
+  saveStoredSession(session);
+  const room = { ...snapshot.room, gameMode: "chaos", phase: "concepts" };
+  const view = {
+    kind: "concepts", phaseId: "round", ready: false,
+    readyCount: 1, poolSize: 3, concepts: []
+  };
+  const draft = {
+    ...createDefaultDraft(),
+    tiers: ["S", "A", "B", "C", "D"],
+    options: ["Pear", "A goose", "Moon", "Soup", "A tiny wizard"],
+    placements: [null, null, null, null, null]
+  };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...snapshot, room, view }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ...snapshot, room: { ...room, phase: "authoring" }, view: { ...snapshot.view, draft } }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const input = await screen.findByRole("textbox", { name: /One idea per line/ });
+  fireEvent.change(input, { target: { value: "  A goose  \n\nA tiny wizard" } });
+  fireEvent.click(screen.getByRole("button", { name: /Submit ideas/ }));
+  expect(await screen.findByText("A goose", { selector: "li" })).toBeInTheDocument();
+  expect(screen.getAllByRole("listitem")).toHaveLength(draft.options.length);
+  expect(screen.getByLabelText("Tier list title")).toBeEnabled();
+  expect(screen.queryByText("Add option")).not.toBeInTheDocument();
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ phaseId: "round", concepts: ["A goose", "A tiny wizard"] });
+  expect(request.mock.calls[1][0]).toBe(`/api/rooms/${session.roomCode}/concepts`);
+});
