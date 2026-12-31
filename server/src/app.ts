@@ -205,8 +205,7 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
   app.put("/api/rooms/:code/my-list", (request, response, next) => {
     try {
       const payload = tierListDraftSchema.parse(request.body);
-      const room = store.saveOwnList(request.params.code, getPlayerToken(request), payload, false);
-      notifyRoomUpdated(room.code, "tierlist:draftSaved");
+      store.saveOwnList(request.params.code, getPlayerToken(request), payload, false);
       response.json({ ok: true });
     } catch (error) {
       next(error);
@@ -227,8 +226,7 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
   app.put("/api/rooms/:code/peer-answers/:authorId", (request, response, next) => {
     try {
       const payload = answerSchema.parse(request.body);
-      const room = store.savePeerAnswer(request.params.code, getPlayerToken(request), request.params.authorId, payload, false);
-      notifyRoomUpdated(room.code, "peer:draftSaved");
+      store.savePeerAnswer(request.params.code, getPlayerToken(request), request.params.authorId, payload, false);
       response.json({ ok: true });
     } catch (error) {
       next(error);

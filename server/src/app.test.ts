@@ -122,3 +122,42 @@ test("restricts generation to players and sends only selected guidance to OpenAI
     vi.unstubAllGlobals();
   }
 });
+
+test("restores private autosaves without broadcasting and publishes submissions and review edits", async () => {
+  const { app, setRoomUpdateListener } = createApp();
+  const host = request.agent(app);
+  await host.post("/api/host/authorize").send({ password: "letmein" }).expect(200);
+  const { body } = await host.post("/api/rooms").send({ username: "Alex", maxPlayers: 4, predictionsPerList: 0 }).expect(201);
+  const url = `/api/rooms/${body.roomCode}`;
+  const { body: guest } = await request(app).post(`${url}/join`).send({ username: "Sam" }).expect(201);
+  const tokens = [body.playerToken, guest.playerToken];
+  const read = async (token: string) => (await request(app).get(`${url}/session`).set("x-player-token", token).expect(200)).body.view;
+  await host.post(`${url}/start`).set("x-player-token", tokens[0]).expect(200);
+  const notify = vi.fn();
+  setRoomUpdateListener(notify);
+  const list = { title: "Fruit", tiers: ["Top", "Bottom"], options: ["Pear", "Peach"], placements: [0, 1] };
+  await request(app).put(`${url}/my-list`).set("x-player-token", tokens[0]).send(list).expect(200, { ok: true });
+  expect(await read(tokens[0])).toMatchObject({ draft: list, readyCount: 0 });
+  expect((await read(tokens[1])).draft.title).toBe("");
+  expect(notify).not.toHaveBeenCalled();
+
+  for (const token of tokens) {
+    await request(app).post(`${url}/my-list/submit`).set("x-player-token", token).send(list).expect(200);
+    expect(notify).toHaveBeenLastCalledWith(body.roomCode, "tierlist:submitted");
+  }
+  const answer = { placements: [1, 0], starRating: 4 };
+  for (const token of tokens) {
+    const { currentList } = await read(token);
+    const path = `${url}/peer-answers/${currentList.authorId}`;
+    notify.mockClear();
+    await request(app).put(path).set("x-player-token", token).send(answer).expect(200, { ok: true });
+    expect(await read(token)).toMatchObject({ answer, completedCount: 0 });
+    expect(notify).not.toHaveBeenCalled();
+    await request(app).post(`${path}/submit`).set("x-player-token", token).send(answer).expect(200);
+    expect(notify).toHaveBeenCalledWith(body.roomCode, "peer:submitted");
+  }
+  const { reviewId } = await read(tokens[0]);
+  await request(app).put(`${url}/review/current-answer`).set("x-player-token", tokens[0])
+    .send({ ...answer, reviewId }).expect(200);
+  expect(notify).toHaveBeenLastCalledWith(body.roomCode, "review:updated");
+});

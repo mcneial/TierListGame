@@ -4,11 +4,13 @@ import { App } from "./App";
 import { loadStoredSession, saveStoredSession } from "./storage";
 import { createDefaultDraft } from "./draftUtils";
 
+const socketOn = vi.hoisted(() => vi.fn());
 vi.mock("socket.io-client", () => ({
-  io: () => ({ on: vi.fn(), disconnect: vi.fn() })
+  io: () => ({ on: socketOn, disconnect: vi.fn() })
 }));
 
 afterEach(() => {
+  socketOn.mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   window.localStorage.clear();
@@ -176,4 +178,35 @@ test("previews guided items before filling blanks and unlocks title guidance at 
   fireEvent.click(await screen.findByText("Use title"));
   expect(screen.getByLabelText("Tier list title")).toHaveValue("Best travel buddies");
   expect(JSON.parse(request.mock.calls[2][1].body).options).toEqual(["Dog", "Duck", "Cat", "Rat", "Finch"]);
+});
+
+test("coalesces room updates and ignores a session read that predates a private save", async () => {
+  saveStoredSession(session);
+  let finishRead!: (response: Response) => void;
+  const staleRead = new Promise<Response>(resolve => { finishRead = resolve; });
+  let finishLatest!: (response: Response) => void;
+  const latestRead = new Promise<Response>(resolve => { finishLatest = resolve; });
+  const draft = { ...snapshot.view.draft, title: "New title" };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockReturnValueOnce(staleRead)
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockReturnValueOnce(latestRead);
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const title = await screen.findByLabelText("Tier list title");
+  const update = socketOn.mock.calls.find(([event]) => event === "room:state")![1];
+  vi.useFakeTimers();
+  fireEvent.change(title, { target: { value: "New title" } });
+  for (let i = 0; i < 10; i++) update();
+  expect(request).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(600));
+  expect(request.mock.calls[2][1].method).toBe("PUT");
+  await act(async () => { finishRead(Response.json(snapshot)); });
+  expect(request).toHaveBeenCalledTimes(4);
+  expect(title).toHaveValue("New title");
+  await act(async () => {
+    finishLatest(Response.json({ ...snapshot, view: { ...snapshot.view, draft, readyCount: 1 } }));
+  });
+  expect(screen.getByText(/1.*2.*submitted/)).toBeInTheDocument();
 });

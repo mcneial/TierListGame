@@ -69,7 +69,8 @@ function useAutosave(
   dirty: { current: symbol | null },
   save: () => Promise<unknown> | undefined,
   onError: (message: string) => void,
-  deps: unknown[]
+  deps: unknown[],
+  onSaved?: () => void
 ) {
   const pending = useRef(Promise.resolve());
   useEffect(() => {
@@ -89,6 +90,7 @@ function useAutosave(
             await request;
             if (dirty.current === edit) {
               dirty.current = null;
+              onSaved?.();
             }
           }
         } catch (error) {
@@ -328,36 +330,65 @@ function AppContent() {
     setReviewAnswerDraft((currentDraft) => updater(currentDraft));
   };
 
-  const refreshSequence = useRef(0);
+  const activeRefresh = useRef<{
+    session: StoredSession;
+    queued: boolean;
+    stale: boolean;
+    done: Promise<void>;
+  } | null>(null);
+
   const refreshSession = async (candidate = session) => {
     if (!candidate) {
       setSessionData(null);
       return;
     }
 
-    const requestId = ++refreshSequence.current;
-    try {
-      const nextSession = await getSession(candidate);
-      if (requestId !== refreshSequence.current) {
-        return;
+    const current = activeRefresh.current;
+    if (current && current.session.playerToken === candidate.playerToken && current.session.roomCode === candidate.roomCode) {
+      // A burst of room events needs only one follow-up read.
+      current.queued = true;
+      return current.done;
+    }
+
+    const refresh = { session: candidate, queued: false, stale: false, done: Promise.resolve() };
+    activeRefresh.current = refresh;
+    const readSession = async (): Promise<void> => {
+      refresh.queued = false;
+      refresh.stale = false;
+      try {
+        const nextSession = await getSession(candidate);
+        if (activeRefresh.current !== refresh) return;
+        if (!refresh.stale) {
+          setSessionData(nextSession);
+          setError(null);
+        }
+      } catch (caughtError) {
+        if (activeRefresh.current !== refresh) return;
+        if (caughtError instanceof ApiError &&
+            (caughtError.code === "PLAYER_SESSION_NOT_FOUND" || caughtError.code === "ROOM_NOT_FOUND")) {
+          clearStoredSession();
+          setSession(null);
+          setSessionData(null);
+          refresh.queued = false;
+        }
+        if (!refresh.queued) {
+          setError(caughtError instanceof ApiError ? caughtError.message : "Could not reconnect to your game.");
+        }
       }
-      setSessionData(nextSession);
-      setError(null);
-    } catch (caughtError) {
-      if (requestId !== refreshSequence.current) {
-        return;
-      }
-      if (caughtError instanceof ApiError &&
-          (caughtError.code === "PLAYER_SESSION_NOT_FOUND" || caughtError.code === "ROOM_NOT_FOUND")) {
-        clearStoredSession();
-        setSession(null);
-        setSessionData(null);
-      }
-      if (caughtError instanceof ApiError) {
-        setError(caughtError.message);
-      } else {
-        setError("Could not reconnect to your game.");
-      }
+
+      if (refresh.queued) return readSession();
+      activeRefresh.current = null;
+    };
+    refresh.done = readSession();
+    return refresh.done;
+  };
+
+  // A read started before this save may still contain the previous draft.
+  const privateDraftSaved = () => {
+    const refresh = activeRefresh.current;
+    if (refresh) {
+      refresh.stale = true;
+      refresh.queued = true;
     }
   };
 
@@ -479,13 +510,13 @@ function AppContent() {
     if (draft.options.length && draft.tiers.length >= 2) {
       return saveOwnDraft(session, draft);
     }
-  }, setError, [authoringDraft, session, canEditList]);
+  }, setError, [authoringDraft, session, canEditList], privateDraftSaved);
 
   useAutosave(peerDirtyRef, () => {
     if (session && peerAuthorId) {
       return savePeerAnswer(session, peerAuthorId, peerAnswerDraft);
     }
-  }, setError, [peerAnswerDraft, session, peerAuthorId]);
+  }, setError, [peerAnswerDraft, session, peerAuthorId], privateDraftSaved);
 
   useAutosave(reviewDirtyRef, () => {
     if (session && reviewId) {
@@ -555,7 +586,7 @@ function AppContent() {
   };
 
   const signOut = () => {
-    refreshSequence.current += 1;
+    activeRefresh.current = null;
     clearStoredSession();
     authoringDirtyRef.current = null;
     peerDirtyRef.current = null;
