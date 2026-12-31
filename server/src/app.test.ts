@@ -167,6 +167,50 @@ test("restores private autosaves without broadcasting and publishes submissions 
   expect(notify).toHaveBeenLastCalledWith(body.roomCode, "review:updated");
 });
 
+test("Telephone keeps the original title private until the host reveals it for the current list", async () => {
+  const { app, store, setRoomUpdateListener } = createApp();
+  const notify = vi.fn();
+  setRoomUpdateListener(notify);
+  const { room, playerToken } = store.createRoom("Alex", 3, 0, undefined, "telephone");
+  const { code } = room;
+  const tokens = [playerToken!, ...["Bo", "Cam"].map(name => store.joinRoom(code, name).playerToken!)];
+  const url = `/api/rooms/${code}`;
+  const send = (i: number, path: string, body: object) =>
+    request(app).post(`${url}/${path}`).set("x-player-token", tokens[i]).send(body);
+  const read = async (i: number) =>
+    (await request(app).get(`${url}/session`).set("x-player-token", tokens[i]).expect(200)).body.view;
+
+  store.startGame(code, tokens[0]);
+  const items = { phaseId: room.round!.phaseId, concepts: ["Tent", "Soup", "Boat", "Radio", "Socks"] };
+  await send(0, "concepts", items).expect(400);
+  for (const i of tokens.keys()) {
+    await send(i, "concepts", { ...items, temporaryTitle: `Original by ${room.players[i].username}` }).expect(200);
+  }
+  for (const i of tokens.keys()) {
+    const turn = await read(i);
+    expect(turn.title).toMatch(/^Original by /);
+    await send(i, "telephone", { phaseId: turn.phaseId, submit: true, draft: { placements: [0, 1, 2, 3, 4] } }).expect(200);
+  }
+  for (const i of tokens.keys()) {
+    const turn = await read(i);
+    expect(JSON.stringify(turn)).not.toContain("Original by");
+    await send(i, "telephone", { phaseId: turn.phaseId, submit: true, draft: { title: "The punchline" } }).expect(200);
+  }
+  const hidden = await read(0);
+  await send(0, "review/advance", { reviewId: hidden.reviewId }).expect(200);
+  const final = await read(0);
+  expect(final).toMatchObject({ title: "The punchline", originalTitle: null });
+  const reveal = (i: number) => send(i, "telephone/reveal-original", { reviewId: final.reviewId });
+  await reveal(1).expect(403);
+  await reveal(0).expect(200);
+  expect(notify).toHaveBeenLastCalledWith(code, "review:updated");
+  await reveal(0).expect(409);
+  const both = await read(2);
+  expect(both).toMatchObject({ reviewIndex: 0, title: final.title, originalTitle: `Original by ${final.itemWriter}` });
+  await send(0, "review/advance", { reviewId: both.reviewId }).expect(200);
+  expect(await read(1)).toMatchObject({ reviewIndex: 1, title: null });
+});
+
 test("Quick Classic limits host picks and AI suggestions to the correct players", async () => {
   const { app, setRoomUpdateListener } = createApp();
   const notify = vi.fn();

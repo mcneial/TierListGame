@@ -367,6 +367,34 @@ test("coalesces room updates and ignores a session read that predates a private 
   expect(screen.getByText(/1.*2.*submitted/)).toBeInTheDocument();
 });
 
+test("Telephone requires a temporary title with the items and shows the next list’s prompt for ranking", async () => {
+  saveStoredSession(session);
+  const room = { ...snapshot.room, phase: "concepts", gameMode: "telephone" };
+  const concepts = ["Tent", "Book", "Phone", "Hat", "Shoes"];
+  const view = { kind: "concepts", phaseId: "start", ready: false, readyCount: 0, poolSize: 0, concepts: [] };
+  const ranking = {
+    kind: "ranking", phaseId: "rank", ready: false, readyCount: 0, title: "Best picnic snacks",
+    options: ["Apple", "Kiwi", "Pie", "Grapes", "Nuts"], tiers: ["S", "A"], placements: Array(5).fill(null)
+  };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...snapshot, room, view, aiEnabled: true }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ...snapshot, room: { ...room, phase: "ranking" }, view: ranking }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const title = await screen.findByLabelText("Temporary title");
+  const send = screen.getByRole("button", { name: "Pass my list" });
+  fireEvent.change(screen.getByLabelText(/One idea per line/), { target: { value: concepts.join("\n") } });
+  fireEvent.change(title, { target: { value: "   " } });
+  expect(send).toBeDisabled();
+  fireEvent.change(title, { target: { value: "  Useful for camping  " } });
+  expect(send).toBeEnabled();
+  fireEvent.click(send);
+  expect(await screen.findByRole("heading", { name: ranking.title })).toBeVisible();
+  expect(screen.queryByText(/Useful for camping/)).not.toBeInTheDocument();
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ phaseId: "start", concepts, temporaryTitle: "Useful for camping" });
+});
+
 test("Telephone shows a locked board, credits all three players and reveals the title on the host’s cue", async () => {
   saveStoredSession(session);
   const room = { ...snapshot.room, phase: "titling", gameMode: "telephone", canAdvanceReview: false };
@@ -383,7 +411,9 @@ test("Telephone shows a locked board, credits all three players and reveals the 
     .mockResolvedValueOnce(Response.json({ ok: true }))
     .mockResolvedValueOnce(Response.json({ ...snapshot, room: reviewRoom, view: review }))
     .mockResolvedValueOnce(Response.json({ ok: true }))
-    .mockResolvedValueOnce(Response.json({ ...snapshot, room: reviewRoom, view: { ...review, reviewId: "shown", title } }));
+    .mockResolvedValueOnce(Response.json({ ...snapshot, room: reviewRoom, view: { ...review, reviewId: "shown", title, originalTitle: null } }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ...snapshot, room: reviewRoom, view: { ...review, reviewId: "original", title, originalTitle: "Original prompt" } }));
   vi.stubGlobal("fetch", request);
   render(<App />);
   const input = await screen.findByLabelText("Tier list title");
@@ -399,9 +429,19 @@ test("Telephone shows a locked board, credits all three players and reveals the 
   expect(screen.getByText("Items by").nextElementSibling).toHaveTextContent("Alex");
   expect(screen.getByText("Ranked by").nextElementSibling).toHaveTextContent("Maya");
   expect(screen.getByText("Title by").nextElementSibling).toHaveTextContent("Host");
+  expect(screen.queryByText("Reveal original title")).not.toBeInTheDocument();
   fireEvent.click(reveal);
   expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
   expect(JSON.parse(request.mock.calls[3][1].body)).toEqual({ reviewId: "hidden" });
+  expect(screen.getByText("Next Tier List")).toBeEnabled();
+  expect(screen.queryByText("Original prompt")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Reveal original title"));
+  expect(await screen.findByText("Original prompt")).toBeVisible();
+  expect(screen.getByText("Original title by Alex")).toBeVisible();
+  expect(screen.getByRole("heading", { name: title })).toBeVisible();
+  expect(screen.queryByText("Reveal original title")).not.toBeInTheDocument();
+  expect(request.mock.calls[5][0]).toBe("/api/rooms/ABCD/telephone/reveal-original");
+  expect(JSON.parse(request.mock.calls[5][1].body)).toEqual({ reviewId: "shown" });
   expect(screen.getByText("Next Tier List")).toBeEnabled();
 });
 

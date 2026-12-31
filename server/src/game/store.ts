@@ -21,7 +21,7 @@ import {
   type TierListInput
 } from "./types.js";
 import {
-  answerSchema, createInitialDraft, roomSettingsSchema, telephoneSchema, tierListDraftSchema, tierListSchema,
+  answerSchema, createInitialDraft, roomSettingsSchema, telephoneSchema, temporaryTitleSchema, tierListDraftSchema, tierListSchema,
   titleFightSchema, type TitleFightInput, type RoomSettings, type TelephoneInput
 } from "./validation.js";
 
@@ -33,7 +33,7 @@ interface TimerSettings {
 export interface GameStore {
   playTitleFight(code: string, playerToken: string, input: TitleFightInput): Room;
   saveTelephone(code: string, playerToken: string, input: TelephoneInput): Room;
-  submitConcepts(code: string, playerToken: string, phaseId: string, concepts: string[]): Room;
+  submitConcepts(code: string, playerToken: string, phaseId: string, concepts: string[], temporaryTitle?: string): Room;
   controlTimer(code: string, playerToken: string, phaseId: string, action: "extend" | "end"): Room;
   createRoom(hostUsername: string, maxPlayers: number, predictionsPerList?: number, timers?: TimerSettings, gameMode?: GameMode, maxLists?: number): RoomMutationResult;
   joinRoom(code: string, username: string): RoomMutationResult;
@@ -50,6 +50,7 @@ export interface GameStore {
   submitPrediction(code: string, playerToken: string, promptId: string, tier: number): Room;
   saveReviewAnswer(code: string, playerToken: string, input: AnswerInput & { reviewId: string }): Room;
   advanceReview(code: string, playerToken: string, reviewId?: string): Room;
+  revealOriginalTitle(code: string, playerToken: string, reviewId: string): Room;
   playAgain(code: string, playerToken: string): Room;
 }
 
@@ -465,7 +466,7 @@ export class InMemoryGameStore implements GameStore {
     return this.changed(room);
   }
 
-  submitConcepts(code: string, playerToken: string, phaseId: string, concepts: string[]) {
+  submitConcepts(code: string, playerToken: string, phaseId: string, concepts: string[], temporaryTitle?: string) {
     const room = this.requirePlayerRoom(code, playerToken);
     const player = this.requirePlayer(room, playerToken);
     const round = this.requireRound(room);
@@ -482,6 +483,11 @@ export class InMemoryGameStore implements GameStore {
     }
     if (ideas.length > MAX_OPTIONS) {
       throw createError(400, "TOO_MANY_CONCEPTS", `Each player can add up to ${MAX_OPTIONS} ideas.`);
+    }
+    if (room.gameMode === "telephone") {
+      const title = temporaryTitleSchema.parse(temporaryTitle ?? "");
+      round.telephoneTitles ??= {};
+      round.telephoneTitles[player.id] = title;
     }
     round.conceptsByPlayerId[player.id] = ideas;
     if (Object.keys(round.conceptsByPlayerId).length < room.players.length) {
@@ -834,6 +840,20 @@ export class InMemoryGameStore implements GameStore {
     return this.changed(room);
   }
 
+  revealOriginalTitle(code: string, playerToken: string, reviewId: string) {
+    const room = this.requireRoom(code);
+    this.assertHost(room, this.requirePlayer(room, playerToken).id);
+    const round = this.requireRound(room);
+    const telephone = round.telephone;
+    if (room.phase !== "review" || !telephone?.revealed || round.reviewId !== reviewId ||
+        !round.telephoneTitles?.[telephone.lists[round.currentReviewIndex].itemWriterId]) {
+      throw createError(409, "ORIGINAL_UNAVAILABLE", "Reveal the final title first.");
+    }
+    telephone.originalRevealed = true;
+    round.reviewId = randomUUID();
+    return this.changed(room);
+  }
+
   advanceReview(code: string, playerToken: string, reviewId?: string) {
     const room = this.requirePlayerRoom(code, playerToken);
     const player = this.requirePlayer(room, playerToken);
@@ -858,6 +878,7 @@ export class InMemoryGameStore implements GameStore {
       } else if (round.currentReviewIndex < round.telephone.lists.length - 1) {
         round.currentReviewIndex += 1;
         round.telephone.revealed = false;
+        round.telephone.originalRevealed = false;
       } else {
         throw createError(409, "REVIEW_COMPLETE", "All titles have been revealed.");
       }
@@ -1233,6 +1254,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
         ready: playerId in submissions,
         readyCount: Object.keys(submissions).length,
         poolSize: room.gameMode === "telephone" ? 0 : distinctConcepts(Object.values(submissions).flat()).length,
+        temporaryTitle: round.telephoneTitles?.[playerId],
         concepts: [...(submissions[playerId] ?? [])]
       }
     };
@@ -1257,12 +1279,14 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
           tiers: [...DEFAULT_TIERS],
           options: [...round.conceptsByPlayerId[list.itemWriterId]],
           placements: [...list.placements],
-          title: room.phase === "titling" ? list.title : ""
+          // The final writer sees only their own draft, never the ranker's prompt.
+          title: room.phase === "titling" ? list.title : round.telephoneTitles?.[list.itemWriterId] ?? ""
         }
       };
     }
 
     const list = lists[round.currentReviewIndex];
+    const original = round.telephoneTitles?.[list.itemWriterId];
     const name = (id: string) => room.players.find(player => player.id === id)!.username;
     return {
       ...base,
@@ -1277,7 +1301,9 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
         itemWriter: name(list.itemWriterId),
         ranker: name(list.rankerId),
         titleWriter: name(list.titleWriterId),
-        title: revealed ? list.title : null
+        title: revealed ? list.title : null,
+        // Omit the control for older recovered rounds with no original title.
+        originalTitle: revealed && original ? (round.telephone.originalRevealed ? original : null) : undefined
       }
     };
   }

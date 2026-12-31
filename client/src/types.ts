@@ -204,6 +204,7 @@ export interface SessionResponse {
         kind: "concepts";
         phaseId: string;
         concepts: string[];
+        temporaryTitle?: string;
         readyCount: number;
         poolSize: number;
         ready: boolean;
@@ -230,6 +231,7 @@ export interface SessionResponse {
         ranker: string;
         titleWriter: string;
         title: string | null;
+        originalTitle?: string | null;
       }
     | {
         kind: "quickClassicWaiting";

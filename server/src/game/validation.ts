@@ -38,8 +38,13 @@ const timerSeconds = z.number().int().min(0).max(3600);
 
 export const conceptsSchema = z.object({
   phaseId: z.string().uuid(),
+  temporaryTitle: z.string().optional(),
   concepts: z.array(trimmedString(MAX_OPTION_TEXT_LENGTH, "Concept")).max(MAX_OPTIONS)
 });
+
+export const temporaryTitleSchema = z.string().trim()
+  .min(1, "Add a temporary title for the ranker.")
+  .max(MAX_TIER_LIST_TITLE_LENGTH, "Keep the temporary title to 80 characters or fewer.");
 
 export const telephoneSchema = z.object({
   phaseId: z.string().uuid(),

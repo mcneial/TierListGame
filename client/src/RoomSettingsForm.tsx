@@ -15,7 +15,7 @@ const modes: Record<GameMode, { name: string; description: string }> = {
   },
   telephone: {
     name: "Telephone",
-    description: "3+ players. Write the items, rank someone else’s list blind, then give a third list a funny title."
+    description: "3+ players. Write items and a temporary title, rank another list, then give a third list a funny new title."
   },
   titleFight: {
     name: "Title Fight",

@@ -190,9 +190,9 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
       if (!token) return response.status(401).json({ error: "Join a room first." });
       const { view, room, currentPlayer } = store.getSession(request.params.code, token);
       const input = suggestionSchema.parse(request.body);
-      const pool = view.kind === "concepts";
-      const allowed = pool
-        ? input.kind === "items" && !input.title && !view.ready
+      const pool = view.kind === "concepts" && room.gameMode === "chaos";
+      const allowed = view.kind === "concepts"
+        ? !view.ready && (!pool || (input.kind === "items" && !input.title))
         : view.kind === "authoring" && room.phase === "authoring" && !view.submitted &&
           (input.kind === "title" || room.gameMode !== "chaos");
       if (!allowed) return response.status(403).json({ error: "Suggestions are unavailable in this phase." });
@@ -218,8 +218,8 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
 
   app.post("/api/rooms/:code/concepts", (request, response, next) => {
     try {
-      const { phaseId, concepts } = conceptsSchema.parse(request.body);
-      const room = store.submitConcepts(request.params.code, getPlayerToken(request), phaseId, concepts);
+      const { phaseId, concepts, temporaryTitle } = conceptsSchema.parse(request.body);
+      const room = store.submitConcepts(request.params.code, getPlayerToken(request), phaseId, concepts, temporaryTitle);
       notifyRoomUpdated(room.code, "concepts:submitted");
       response.json({ ok: true });
     } catch (error) {
@@ -315,6 +315,16 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
     try {
       const payload = reviewAnswerSchema.parse(request.body);
       const room = store.saveReviewAnswer(request.params.code, getPlayerToken(request), payload);
+      notifyRoomUpdated(room.code, "review:updated");
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/rooms/:code/telephone/reveal-original", (request, response, next) => {
+    try {
+      const room = store.revealOriginalTitle(request.params.code, getPlayerToken(request), request.body?.reviewId);
       notifyRoomUpdated(room.code, "review:updated");
       response.json({ ok: true });
     } catch (error) {

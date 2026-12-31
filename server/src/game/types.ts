@@ -77,7 +77,8 @@ export interface RoundState {
     entries: { id: string; playerId: string; title: string }[];
     votes: Record<string, string>;
   };
-  telephone?: { lists: TelephoneList[]; revealed: boolean };
+  telephoneTitles?: Record<string, string>;
+  telephone?: { lists: TelephoneList[]; revealed: boolean; originalRevealed?: boolean };
   conceptsByPlayerId: Record<string, string[]>;
   phaseId: string;
   authoringDeadline: number | null;
@@ -289,6 +290,7 @@ export interface SessionResponse {
         kind: "concepts";
         phaseId: string;
         concepts: string[];
+        temporaryTitle?: string;
         readyCount: number;
         poolSize: number;
         ready: boolean;
@@ -315,6 +317,7 @@ export interface SessionResponse {
         ranker: string;
         titleWriter: string;
         title: string | null;
+        originalTitle?: string | null;
       }
     | {
         kind: "quickClassicWaiting";

@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import {
   advanceReview,
+  revealOriginalTitle,
   ApiError,
   authorizeHost,
   controlTimer,
@@ -55,7 +56,7 @@ function formatPhaseLabel(phase: SessionResponse["room"]["phase"]) {
     case "concepts":
       return "Idea pool";
     case "ranking":
-      return "Blind ranking";
+      return "Ranking";
     case "titling":
       return "Title writing";
     case "bluffing":
@@ -886,7 +887,7 @@ function AppContent() {
         </div>
         <div className="topbar-actions room-topbar-actions">
           <div className="room-status-pills">
-            <span className="pill">{guessing ? "Guessing" : telephone && view?.kind === "concepts" ? "Write items" : formatPhaseLabel(sessionData.room.phase)}</span>
+            <span className="pill">{guessing ? "Guessing" : telephone && view?.kind === "concepts" ? "Write a list" : formatPhaseLabel(sessionData.room.phase)}</span>
             {sessionData.view.kind !== "lobby" && <span className="pill room-code-pill">Room {sessionData.room.code}</span>}
           </div>
           <button type="button" className="ghost-button" onClick={signOut}>
@@ -927,7 +928,7 @@ function AppContent() {
               ) : telephone ? (
                 <div className="chaos-info">
                   <h3>Telephone · 3+ players</h3>
-                  <p>Write at least 5 items. Someone else ranks them blind, then a third player writes the title. Everyone gets a turn at each role.</p>
+                  <p>Write a temporary title and at least 5 items. Someone ranks them using your title. A third player sees only the rankings and writes a funny new title.</p>
                 </div>
               ) : (
                 <div className="chaos-info">
@@ -1035,8 +1036,8 @@ function AppContent() {
           view={sessionData.view}
           playerCount={sessionData.players.length}
           busy={actionBusy}
-          onReady={(phaseId, concepts) => runRoomAction(
-            () => submitConcepts(session, phaseId, concepts),
+          onReady={(phaseId, concepts, temporaryTitle) => runRoomAction(
+            () => submitConcepts(session, phaseId, concepts, temporaryTitle),
             "concepts:submitted"
           )}
         />
@@ -1058,7 +1059,8 @@ function AppContent() {
         <TelephoneReview
           view={view}
           host={sessionData.room.canAdvanceReview}
-          busy={actionBusy}
+          busy={actionBusy || reconnecting}
+          onRevealOriginal={() => runRoomAction(() => revealOriginalTitle(session, view.reviewId), "review:updated")}
           onAdvance={() => runRoomAction(() => advanceReview(session, view.reviewId), "review:advanced")}
           onReturnToLobby={confirmReturnToLobby}
         />
@@ -1498,15 +1500,16 @@ function TelephoneTurn({ view, playerCount, busy, onSave, onError, onSubmit }: {
         <>
           <h2>{ranking ? "Rankings locked in" : "Title locked in"}</h2>
           <p>{ranking
-            ? "Someone else gets to name your rankings. Once everyone is ready, you’ll get a different list to title."
+            ? "Someone else will give your rankings a new title. Next, you’ll get a different list to title."
             : "When everyone’s ready, we’ll reveal the lists one at a time."}</p>
         </>
       ) : (
         <>
           <div>
-            <h2>{ranking ? "Rank these blind" : "Write a funny tier list title"}</h2>
+            {ranking && view.title && <p className="eyebrow">Temporary title</p>}
+            <h2>{ranking ? view.title || "Rank these items" : "Write a funny tier list title"}</h2>
             <p>{ranking
-              ? "Hold and drag any card, or tap a card then a tier. Someone else will decide what you were ranking."
+              ? view.title ? "Rank the items using this title. The next player won’t see it." : "Someone else will give your rankings a title."
               : "These rankings are locked. Give them a title the ranker won’t see coming."}</p>
           </div>
           <TierBoardEditor
@@ -1547,11 +1550,12 @@ function TelephoneTurn({ view, playerCount, busy, onSave, onError, onSubmit }: {
   );
 }
 
-function TelephoneReview({ view, host, busy, onAdvance, onReturnToLobby }: {
+function TelephoneReview({ view, host, busy, onAdvance, onRevealOriginal, onReturnToLobby }: {
   view: Extract<SessionResponse["view"], { kind: "telephoneReview" }>;
   host: boolean;
   busy: boolean;
   onAdvance: () => void;
+  onRevealOriginal: () => void;
   onReturnToLobby: () => void;
 }) {
   const revealed = view.title !== null;
@@ -1568,8 +1572,19 @@ function TelephoneReview({ view, host, busy, onAdvance, onReturnToLobby }: {
         <div><dt>Title by</dt><dd>{view.titleWriter}</dd></div>
       </dl>
       <div className="telephone-title" aria-live="polite">
-        {revealed ? <h2>{view.title}</h2> : <p>What did {view.ranker} think they were ranking?</p>}
+        {revealed ? <h2>{view.title}</h2> : <p>What title did {view.titleWriter} give {view.ranker}’s rankings?</p>}
       </div>
+      {revealed && view.originalTitle && (
+        <div className="telephone-original" role="status">
+          <p className="eyebrow">Original title by {view.itemWriter}</p>
+          <h3>{view.originalTitle}</h3>
+        </div>
+      )}
+      {host && revealed && view.originalTitle === null && (
+        <button type="button" className="secondary-button" disabled={busy} onClick={onRevealOriginal}>
+          Reveal original title
+        </button>
+      )}
       <TierBoardEditor title="" hideHeader readOnly tiers={view.tiers} options={view.options} placements={view.placements} />
       {host ? (
         <button type="button" className="primary-button" disabled={busy}
@@ -1591,9 +1606,10 @@ function ConceptRound({ aiSession, telephone, view, playerCount, busy, onReady }
   view: Extract<SessionResponse["view"], { kind: "concepts" }>;
   playerCount: number;
   busy: boolean;
-  onReady: (phaseId: string, concepts: string[]) => Promise<void>;
+  onReady: (phaseId: string, concepts: string[], temporaryTitle?: string) => Promise<void>;
 }) {
   const [text, setText] = useState("");
+  const [temporaryTitle, setTemporaryTitle] = useState("");
   useEffect(() => {
     setText("");
   }, [view.ready, view.concepts.length]);
@@ -1611,11 +1627,11 @@ function ConceptRound({ aiSession, telephone, view, playerCount, busy, onReady }
         <p className="eyebrow">{telephone ? "Telephone · 1 of 3" : "Chaos Mode"}</p>
         <span className="pill">{view.readyCount} / {playerCount} ready</span>
       </div>
-      <h2>{waiting ? "You’re ready." : telephone ? "Write the items" : "Fill the idea pool"}</h2>
+      <h2>{waiting ? "You’re ready." : telephone ? "Write a title and items" : "Fill the idea pool"}</h2>
       {telephone ? (
         <p>{waiting
-          ? "Once everyone is ready, you’ll get someone else’s items to rank."
-          : "Write at least 5 distinct items. Your list stays together. Leave the title to someone else."}</p>
+          ? "Once everyone is ready, you’ll get someone else’s list to rank."
+          : "Give the ranker a temporary title and at least 5 distinct items. The final title writer will see only the rankings."}</p>
       ) : (
         <>
           <p>{waiting
@@ -1631,6 +1647,20 @@ function ConceptRound({ aiSession, telephone, view, playerCount, busy, onReady }
       )}
       {!waiting && (
         <>
+          {telephone && (
+            <>
+              <label className="field">
+                <span>Temporary title</span>
+                <input value={temporaryTitle} required maxLength={80} disabled={busy}
+                  placeholder="How useful would these be on a desert island?"
+                  onChange={event => setTemporaryTitle(event.target.value)} />
+              </label>
+              {aiSession && (
+                <Suggestions session={aiSession} kind="title" options={ideas} disabled={busy}
+                  onApply={setTemporaryTitle} />
+              )}
+            </>
+          )}
           <label className="field">
             <span>One idea per line</span>
             <textarea
@@ -1644,6 +1674,7 @@ function ConceptRound({ aiSession, telephone, view, playerCount, busy, onReady }
           </label>
           {aiSession && (
             <Suggestions session={aiSession} kind="items" disabled={busy}
+              title={telephone ? temporaryTitle : undefined}
               available={100 - Math.max(total, ideas.length)}
               onApply={items => setText(current => [current.trimEnd(), ...items].filter(Boolean).join("\n"))} />
           )}
@@ -1652,8 +1683,8 @@ function ConceptRound({ aiSession, telephone, view, playerCount, busy, onReady }
           <button
             type="button"
             className="primary-button"
-            disabled={busy || tooLong || tooMany || remaining > 0}
-            onClick={() => onReady(view.phaseId, ideas)}
+            disabled={busy || tooLong || tooMany || remaining > 0 || (telephone && !temporaryTitle.trim())}
+            onClick={() => onReady(view.phaseId, ideas, telephone ? temporaryTitle.trim() : undefined)}
           >
             {telephone ? "Pass my list" : "Submit ideas and mark ready"}
           </button>
@@ -1662,6 +1693,7 @@ function ConceptRound({ aiSession, telephone, view, playerCount, busy, onReady }
       {view.concepts.length > 0 && (
         <details>
           <summary>Your submitted ideas ({view.concepts.length})</summary>
+          {view.temporaryTitle && <h3>{view.temporaryTitle}</h3>}
           <ul>{view.concepts.map(idea => <li key={idea}>{idea}</li>)}</ul>
         </details>
       )}

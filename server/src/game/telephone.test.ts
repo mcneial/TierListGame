@@ -13,7 +13,7 @@ function startTelephone(count: number) {
   const view = (i = 0) => store.getSession(code, tokens[i]).view;
   const items = names.map((_, i) => ["Shared item", "Moon", "Cactus", "Taxi", "Item " + i, ...Array.from({ length: i }, (_, j) => "Extra " + j)]);
   for (const [i, token] of tokens.entries()) {
-    store.submitConcepts(code, token, phase, items[i]);
+    store.submitConcepts(code, token, phase, items[i], `Original ${i}`);
   }
   const save = (i: number, draft: TelephoneInput["draft"], submit = true) =>
     store.saveTelephone(code, tokens[i], { phaseId: room.round!.phaseId, draft, submit });
@@ -32,16 +32,35 @@ describe("Telephone", () => {
     expect(store.getSession(room.code, playerToken!).room.canStart).toBe(true);
   });
 
+  test("requires and locks a private temporary title with the original items", () => {
+    const store = new InMemoryGameStore();
+    const { room, playerToken } = store.createRoom("Alex", 3, 0, undefined, "telephone");
+    const { code } = room;
+    const other = store.joinRoom(code, "Bea").playerToken!;
+    store.joinRoom(code, "Cam");
+    store.startGame(code, playerToken!);
+    const concepts = ["One", "Two", "Three", "Four", "Five"];
+    const pass = (title?: string) => store.submitConcepts(code, playerToken!, room.round!.phaseId, concepts, title);
+    for (const invalid of [undefined, "  ", "x".repeat(81)]) {
+      expect(() => pass(invalid)).toThrow(/temporary title/);
+      expect(store.getSession(code, playerToken!).view).toMatchObject({ ready: false, concepts: [] });
+    }
+    pass("  Most useful  ");
+    pass("Late change");
+    expect(store.getSession(code, playerToken!).view).toMatchObject({ ready: true, temporaryTitle: "Most useful", concepts });
+    expect(JSON.stringify(store.getSession(code, other))).not.toContain("Most useful");
+  });
+
   test.each([3, 4, 7, 20])("passes intact lists to two distinct players and reveals one at a time for %i players", count => {
     const { store, room, names, items, code, tokens, view, save } = startTelephone(count);
     expect(room).toMatchObject({ phase: "ranking", predictionsPerList: 0, authoringSeconds: 0, secondsPerList: 0 });
     const chains = items.map(options => ({ options, ranker: "", titleWriter: "", title: "", placements: [] as number[] }));
     for (const [i, name] of names.entries()) {
       const turn = view(i);
-      if (turn.kind !== "ranking") throw new Error("Expected blind ranking");
+      if (turn.kind !== "ranking") throw new Error("Expected ranking");
       expect(turn).not.toHaveProperty("itemWriter");
-      expect(turn.title).toBe("");
       const writer = items.findIndex(list => list[4] === turn.options[4]);
+      expect(turn.title).toBe(`Original ${writer}`);
       expect(writer).not.toBe(i);
       const chain = chains[writer];
       expect(turn.options).toEqual(chain.options);
@@ -55,6 +74,7 @@ describe("Telephone", () => {
       const turn = view(i);
       if (turn.kind !== "titling") throw new Error("Expected a ranked list");
       expect(turn).not.toHaveProperty("ranker");
+      expect(JSON.stringify(store.getSession(code, tokens[i]))).not.toContain("Original");
       const writer = items.findIndex(list => list[4] === turn.options[4]);
       const chain = chains[writer];
       expect(new Set([names[writer], chain.ranker, name]).size).toBe(3);
@@ -72,7 +92,10 @@ describe("Telephone", () => {
       const hidden = view();
       if (hidden.kind !== "telephoneReview") throw new Error("Expected review");
       expect(hidden).toMatchObject({ reviewIndex: i, totalReviews: count, title: null });
-      const chain = chains[names.indexOf(hidden.itemWriter)];
+      const writer = names.indexOf(hidden.itemWriter);
+      const chain = chains[writer];
+      expect(JSON.stringify(hidden)).not.toContain("Original");
+      expect(() => store.revealOriginalTitle(code, tokens[0], hidden.reviewId)).toThrow();
       seen.add(hidden.itemWriter);
       expect(JSON.stringify(store.getSession(code, tokens[1]))).not.toContain("Punchline");
       expect(() => store.playAgain(code, tokens[0])).toThrow();
@@ -84,8 +107,17 @@ describe("Telephone", () => {
       expect(() => store.advanceReview(code, tokens[0], hidden.reviewId)).toThrow();
       const revealed = view(1);
       if (revealed.kind !== "telephoneReview") throw new Error("Expected title");
-      expect(revealed).toMatchObject(chain);
-      if (i < count - 1) store.advanceReview(code, tokens[0], revealed.reviewId);
+      expect(revealed).toMatchObject({ ...chain, originalTitle: null });
+      expect(() => store.revealOriginalTitle(code, tokens[1], revealed.reviewId)).toThrow(/host/);
+      expect(() => store.revealOriginalTitle(code, tokens[0], hidden.reviewId)).toThrow();
+      // The host can skip this reveal and still move to the next list or lobby.
+      if (i % 2 === 0) {
+        store.revealOriginalTitle(code, tokens[0], revealed.reviewId);
+        expect(view(1)).toMatchObject({ ...chain, originalTitle: `Original ${writer}`, reviewIndex: i });
+      }
+      const current = view();
+      if (current.kind !== "telephoneReview") throw new Error("Expected the same review");
+      if (i < count - 1) store.advanceReview(code, tokens[0], current.reviewId);
     }
     expect(seen.size).toBe(count);
     store.playAgain(code, tokens[0]);

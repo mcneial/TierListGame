@@ -89,10 +89,10 @@ export function suggest(session: StoredSession, input:
   );
 }
 
-export async function submitConcepts(session: StoredSession, phaseId: string, concepts: string[]) {
+export async function submitConcepts(session: StoredSession, phaseId: string, concepts: string[], temporaryTitle?: string) {
   return request<{ ok: true }>(
     `/api/rooms/${session.roomCode}/concepts`,
-    { method: "POST", body: JSON.stringify({ phaseId, concepts }) },
+    { method: "POST", body: JSON.stringify({ phaseId, concepts, temporaryTitle }) },
     session.playerToken
   );
 }
@@ -197,6 +197,14 @@ export function saveTelephone(session: StoredSession, phaseId: string, draft: Te
   return request<{ ok: true }>(
     `/api/rooms/${session.roomCode}/telephone`,
     { method: "POST", body: JSON.stringify({ phaseId, draft, submit }) },
+    session.playerToken
+  );
+}
+
+export function revealOriginalTitle(session: StoredSession, reviewId: string) {
+  return request<{ ok: true }>(
+    `/api/rooms/${session.roomCode}/telephone/reveal-original`,
+    { method: "POST", body: JSON.stringify({ reviewId }) },
     session.playerToken
   );
 }

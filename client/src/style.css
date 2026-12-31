@@ -1671,6 +1671,13 @@ body:has(.ai-dialog[open]) { overflow: hidden; }
   padding-block: 6px;
 }
 
+.telephone-original {
+  padding: 12px 16px;
+  border-left: 3px solid #ffda78;
+  border-radius: 0 12px 12px 0;
+  background: #ffbd5310;
+}
+
 .telephone-title p {
   font-size: 1.1rem;
   font-style: italic;

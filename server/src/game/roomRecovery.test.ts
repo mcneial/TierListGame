@@ -152,7 +152,8 @@ test.each(["telephone", "chaos"] as const)("resumes a shuffled %s round with its
   store.startGame(room.code, tokens[0]);
   const phase = room.round!.phaseId;
   for (const [i, token] of tokens.entries()) {
-    store.submitConcepts(room.code, token, phase, list.options.map(item => item + i));
+    store.submitConcepts(room.code, token, phase, list.options.map(item => item + i),
+      mode === "telephone" ? `Prompt ${i}` : undefined);
   }
   if (mode === "telephone") store.saveTelephone(room.code, tokens[0], {
     phaseId: room.round!.phaseId, draft: { placements: [1, 2, null, 0, 3] }, submit: false
