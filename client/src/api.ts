@@ -77,6 +77,17 @@ export async function getSession({ roomCode, playerToken }: StoredSession) {
   return request<SessionResponse>(`/api/rooms/${roomCode}/session`, {}, playerToken);
 }
 
+export function suggest(session: StoredSession, input:
+  | { kind: "items"; prompt: string; count: number; minWords?: number; maxWords?: number; title?: string }
+  | { kind: "title"; prompt: string; options?: string[] }
+) {
+  return request<{ suggestions: string[] }>(
+    `/api/rooms/${session.roomCode}/suggestions`,
+    { method: "POST", body: JSON.stringify(input) },
+    session.playerToken
+  );
+}
+
 export async function submitConcepts(session: StoredSession, phaseId: string, concepts: string[]) {
   return request<{ ok: true }>(
     `/api/rooms/${session.roomCode}/concepts`,

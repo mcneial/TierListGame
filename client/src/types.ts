@@ -117,6 +117,7 @@ export interface PhaseTimer {
 }
 
 export interface SessionResponse {
+  aiEnabled?: boolean;
   room: {
     code: string;
     maxPlayers: number;

@@ -1,35 +1,22 @@
-interface RateLimitState {
-  failures: number[];
-}
-
 const WINDOW_MS = 10 * 60 * 1000;
-const MAX_FAILURES = 5;
 
 export class InMemoryRateLimiter {
-  private readonly attemptsByIp = new Map<string, RateLimitState>();
+  private readonly attempts = new Map<string, number[]>();
 
-  registerFailure(ip: string) {
-    const state = this.ensureState(ip);
-    const now = Date.now();
-    state.failures = state.failures.filter((timestamp) => now - timestamp < WINDOW_MS);
-    state.failures.push(now);
+  constructor(private readonly limit = 5) {}
+
+  isBlocked(key: string) {
+    const cutoff = Date.now() - WINDOW_MS;
+    const recent = this.attempts.get(key)?.filter(timestamp => timestamp > cutoff) ?? [];
+    return recent.length >= this.limit;
   }
 
-  isBlocked(ip: string) {
-    const state = this.ensureState(ip);
+  record(key: string) {
     const now = Date.now();
-    state.failures = state.failures.filter((timestamp) => now - timestamp < WINDOW_MS);
-    return state.failures.length >= MAX_FAILURES;
-  }
-
-  private ensureState(ip: string) {
-    const existing = this.attemptsByIp.get(ip);
-    if (existing) {
-      return existing;
+    for (const [id, times] of this.attempts) {
+      if (times[times.length - 1] <= now - WINDOW_MS) this.attempts.delete(id);
     }
-
-    const created: RateLimitState = { failures: [] };
-    this.attemptsByIp.set(ip, created);
-    return created;
+    const recent = this.attempts.get(key)?.filter(timestamp => timestamp > now - WINDOW_MS) ?? [];
+    this.attempts.set(key, [...recent, now]);
   }
 }

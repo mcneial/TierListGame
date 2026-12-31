@@ -298,6 +298,9 @@ export class InMemoryGameStore implements GameStore {
     }
 
     const ideas = distinctConcepts([...(round.conceptsByPlayerId[player.id] ?? []), ...concepts]);
+    if (ideas.length < MIN_CHAOS_ITEMS) {
+      throw createError(400, "TOO_FEW_CONCEPTS", "Add at least 5 distinct ideas before marking ready.");
+    }
     if (ideas.length > MAX_OPTIONS) {
       throw createError(400, "TOO_MANY_CONCEPTS", `Each player can add up to ${MAX_OPTIONS} ideas.`);
     }
@@ -307,9 +310,6 @@ export class InMemoryGameStore implements GameStore {
     }
 
     const pool = distinctConcepts(Object.values(round.conceptsByPlayerId).flat());
-    if (pool.length < MIN_CHAOS_ITEMS) {
-      return room;
-    }
 
     // Cycle through one shuffled pool so nobody gets the same item twice.
     shuffle(pool);

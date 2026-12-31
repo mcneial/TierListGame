@@ -22,16 +22,18 @@ function startChaos() {
 }
 
 describe("Chaos Mode", () => {
-  test("keeps submissions private, merges duplicates and allows a small pool to grow", () => {
+  test("keeps submissions private, merges duplicates and requires five distinct ideas from each player", () => {
     const { session, contribute, room, draw, store, code, tokens, phaseId } = startChaos();
     expect(session().room.timer).toBeNull();
-    contribute(0, ["  A goose  ", "The   moon", "a GOOSE"]);
-    expect(session(1).view).toMatchObject({ kind: "concepts", ready: false, poolSize: 2, concepts: [] });
-    expect(session().view).toMatchObject({ readyCount: 1, ready: true, concepts: ["a GOOSE", "The moon"] });
-    contribute(1, ["The moon", "Cold pizza", "Sand"]);
-    expect(session().view).toMatchObject({ kind: "concepts", readyCount: 2, poolSize: 4 });
+    const five = ["A goose", "The moon", "Cold pizza", "Sand", "Bigfoot"];
+    contribute(0, five);
+    expect(session(1).view).toMatchObject({ kind: "concepts", ready: false, poolSize: 5, concepts: [] });
+    expect(session().view).toMatchObject({ readyCount: 1, ready: true, concepts: five });
+    expect(() => contribute(1, [])).toThrow(/at least 5/);
+    expect(() => contribute(1, ["  A goose  ", "The   moon", "a GOOSE", "Cold pizza", "Sand"])).toThrow(/at least 5/);
+    expect(session(1).view).toMatchObject({ readyCount: 1, ready: false, concepts: [] });
     expect(() => store.submitConcepts(code, tokens[0], "stale", ["Late"])).toThrow();
-    contribute(0, ["Bigfoot"]);
+    contribute(1, five);
     expect(room.phase).toBe("authoring");
     expect(session().room.timer?.deadline).toBeGreaterThan(Date.now());
     for (const i of [0, 1]) {
@@ -47,9 +49,9 @@ describe("Chaos Mode", () => {
   test.each([[12, 6], [27, 10]])("deals %i distinct ideas without overlapping hands when possible", (size, count) => {
     const { store, code, tokens, session, contribute, draw } = startChaos();
     const pool = Array.from({ length: size }, (_, i) => `Idea ${i}`);
-    contribute(0, pool);
+    contribute(0, pool.slice(5));
     expect(session().view.kind).toBe("concepts");
-    contribute(1, []);
+    contribute(1, pool.slice(0, 5));
     const first = draw(0);
     const second = draw(1);
     expect(first.options).toHaveLength(count);
@@ -71,9 +73,9 @@ describe("Chaos Mode", () => {
     contribute(0, ["Socks", "Cows", "Keys", "Soap", "Pears", "Dip"]);
     const late = store.joinRoom(code, "Late");
     tokens.push(late.playerToken!);
-    contribute(1, ["Snow"]);
+    contribute(1, ["Snow", "Rain", "Fog", "Ice", "Clouds"]);
     expect(session().view).toMatchObject({ kind: "concepts", readyCount: 2 });
-    contribute(2, ["Moon"]);
+    contribute(2, ["Moon", "Sun", "Mars", "Venus", "Earth"]);
     const original = draw(2);
     store.subscribePlayer(code, tokens[2], "late-socket");
     store.disconnectSocket("late-socket");
@@ -84,8 +86,8 @@ describe("Chaos Mode", () => {
 
   test("continues through peer answers, predictions, review, awards and a fresh replay", () => {
     const { store, code, tokens, room, session, contribute, draw, phaseId } = startChaos();
-    contribute(0, ["Beanie", "Cheese", "Volcano"]);
-    contribute(1, ["Hat", "Pickles", "Elevator"]);
+    contribute(0, ["Beanie", "Cheese", "Volcano", "Hat", "Pickles"]);
+    contribute(1, ["Hat", "Pickles", "Elevator", "Cheese", "Beanie"]);
     const hands = [draw(0), draw(1)];
     for (const [i, token] of tokens.entries()) {
       const draft = { ...hands[i], placements: [0, 1, 2, 3, 4] };

@@ -114,7 +114,7 @@ test("lets players paste concepts and shows the locked draw after everyone is re
   const room = { ...snapshot.room, gameMode: "chaos", phase: "concepts" };
   const view = {
     kind: "concepts", phaseId: "round", ready: false,
-    readyCount: 1, poolSize: 3, concepts: []
+    readyCount: 1, poolSize: 6, concepts: []
   };
   const draft = {
     ...createDefaultDraft(),
@@ -129,12 +129,51 @@ test("lets players paste concepts and shows the locked draw after everyone is re
   vi.stubGlobal("fetch", request);
   render(<App />);
   const input = await screen.findByRole("textbox", { name: /One idea per line/ });
-  fireEvent.change(input, { target: { value: "  A goose  \n\nA tiny wizard" } });
+  const ready = screen.getByRole("button", { name: /Submit ideas/ });
+  expect(ready).toBeDisabled();
+  fireEvent.change(input, { target: { value: "A goose\nA   GOOSE\nPear\nMoon\nSoup" } });
+  expect(ready).toBeDisabled();
+  expect(screen.getByRole("status")).toHaveTextContent("Add 1 more distinct idea");
+  fireEvent.change(input, { target: { value: "  A goose  \n\nA tiny wizard\nPear\nMoon\nSoup" } });
+  expect(ready).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: /Submit ideas/ }));
   expect(await screen.findByText("A goose", { selector: "li" })).toBeInTheDocument();
   expect(screen.getAllByRole("listitem")).toHaveLength(draft.options.length);
   expect(screen.getByLabelText("Tier list title")).toBeEnabled();
   expect(screen.queryByText("Add option")).not.toBeInTheDocument();
-  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ phaseId: "round", concepts: ["A goose", "A tiny wizard"] });
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ phaseId: "round", concepts: ["A goose", "A tiny wizard", "Pear", "Moon", "Soup"] });
   expect(request.mock.calls[1][0]).toBe(`/api/rooms/${session.roomCode}/concepts`);
+});
+
+test("previews guided items before filling blanks and unlocks title guidance at five items", async () => {
+  saveStoredSession(session);
+  const draft = { ...createDefaultDraft(), title: "Pets", options: ["Dog", "", "Cat", "Rat", "", ""], placements: [1, null, 2, null, null, null] };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...snapshot, aiEnabled: true, view: { ...snapshot.view, draft } }))
+    .mockResolvedValueOnce(Response.json({ suggestions: ["Goose", "Finch"] }))
+    .mockResolvedValueOnce(Response.json({ suggestions: ["Best travel buddies"] }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  fireEvent.click(await screen.findByText("Generate a title with AI"));
+  expect(screen.getByRole("checkbox", { name: /at least 5/ })).toBeDisabled();
+  fireEvent.click(screen.getByText("Generate items with AI"));
+  fireEvent.change(screen.getByLabelText("Number of items"), { target: { value: "2" } });
+  fireEvent.change(screen.getByLabelText("Min words per item"), { target: { value: "2" } });
+  fireEvent.change(screen.getByLabelText("Max words per item"), { target: { value: "1" } });
+  expect(screen.getAllByText("Generate")[1]).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Min words per item"), { target: { value: "1" } });
+  fireEvent.click(screen.getByLabelText("Use my list title"));
+  fireEvent.click(screen.getAllByText("Generate")[1]);
+  const preview = await screen.findByDisplayValue("Goose Finch");
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ kind: "items", count: 2, minWords: 1, maxWords: 1, title: "Pets", prompt: "" });
+  expect(screen.getByLabelText("Option 2")).toHaveValue("");
+  fireEvent.change(preview, { target: { value: "Duck\nFinch" } });
+  fireEvent.click(screen.getByText("Add items"));
+  expect(screen.getByLabelText("Option 2")).toHaveValue("Duck");
+  expect(screen.getByLabelText("Option 3")).toHaveValue("Cat");
+  fireEvent.click(screen.getByLabelText("Use my 5 items"));
+  fireEvent.click(screen.getAllByText("Generate")[0]);
+  fireEvent.click(await screen.findByText("Use title"));
+  expect(screen.getByLabelText("Tier list title")).toHaveValue("Best travel buddies");
+  expect(JSON.parse(request.mock.calls[2][1].body).options).toEqual(["Dog", "Duck", "Cat", "Rat", "Finch"]);
 });

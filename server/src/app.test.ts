@@ -1,9 +1,11 @@
+import { env } from "./env.js";
 import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
 
 vi.mock("./env.js", () => ({
   env: {
+    openaiModel: "gpt-6-luna",
     hostGamePassword: "letmein",
     sessionSecret: "test-secret",
     port: 3001,
@@ -48,13 +50,75 @@ test("supports Chaos Mode via the authenticated room API and rejects invalid mod
   const state = await request(app).get(`${url}/session`).set("x-player-token", hostToken).expect(200);
   expect(state.body.room.gameMode).toBe("chaos");
   expect(state.body.view.kind).toBe("concepts");
+  expect(state.body.aiEnabled).toBe(false);
+  const suggest = (data: object) => request(app).post(`${url}/suggestions`).set("x-player-token", hostToken).send(data);
+  await suggest({ kind: "items", count: 5 }).expect(503);
+  await suggest({ kind: "items", count: 5, title: "Pets" }).expect(403);
   const phaseId = state.body.view.phaseId;
   const submit = (token: string, concepts: string[]) =>
     request(app).post(`${url}/concepts`).set("x-player-token", token).send({ phaseId, concepts });
   await submit(hostToken, ["x".repeat(121)]).expect(400);
-  await submit(hostToken, ["Tea", "Moon", "Honey"]).expect(200);
-  await submit(guest.playerToken, ["Rain", "Peaches"]).expect(200);
+  const five = ["Tea", "Moon", "Honey", "Rain", "Peaches"];
+  await submit(hostToken, five.slice(0, 4)).expect(400);
+  await submit(hostToken, five).expect(200);
+  await submit(guest.playerToken, []).expect(400);
+  await submit(guest.playerToken, five).expect(200);
   const next = await request(app).get(`${url}/session`).set("x-player-token", hostToken).expect(200);
   expect(next.body.view.kind).toBe("authoring");
   expect(next.body.view.draft.options).toHaveLength(5);
+  await suggest({ kind: "items", count: 5 }).expect(403);
+  await suggest({ kind: "title", options: next.body.view.draft.options }).expect(503);
+});
+
+test("restricts generation to players and sends only selected guidance to OpenAI", async () => {
+  const { app } = createApp();
+  const host = request.agent(app);
+  await host.post("/api/host/authorize").send({ password: "letmein" }).expect(200);
+  const { body } = await host.post("/api/rooms").send({ username: "Alex", maxPlayers: 4 }).expect(201);
+  const url = `/api/rooms/${body.roomCode}`;
+  const suggest = (data: object) => request(app).post(`${url}/suggestions`).set("x-player-token", body.playerToken).send(data);
+  const input = { kind: "items", count: 2, title: "Pets", prompt: "Only birds" };
+  await request(app).post(`${url}/suggestions`).send(input).expect(401);
+  await suggest(input).expect(403);
+  await request(app).post(`${url}/join`).send({ username: "Sam" }).expect(201);
+  await host.post(`${url}/start`).set("x-player-token", body.playerToken).expect(200);
+  await suggest(input).expect(503);
+  const mock = vi.fn().mockImplementation((_, init) => {
+    const data = JSON.parse(JSON.parse(init.body).input);
+    const suggestions = data.kind === "items" ? ["Finch", "Goose"] : ["Best pets"];
+    return Response.json({ status: "completed", output: [
+      { type: "message", content: [{ type: "output_text", text: JSON.stringify({ suggestions }) }] }
+    ] });
+  });
+  vi.stubGlobal("fetch", mock);
+  const original = env.openaiApiKey;
+  env.openaiApiKey = "test-only";
+  try {
+    await suggest({ ...input, minWords: 4, maxWords: 3 }).expect(400);
+    await suggest({ ...input, minWords: 1.5 }).expect(400);
+    await suggest({ ...input, maxWords: 0 }).expect(400);
+    await suggest({ ...input, count: 101 }).expect(400);
+    const options = ["Duck", "Pig", "Cow", "Bat", "Rat"];
+    await suggest({ kind: "title", options: options.slice(1) }).expect(400);
+    expect(mock).not.toHaveBeenCalled();
+    await suggest(input).expect(200, { suggestions: ["Finch", "Goose"] });
+    await suggest({ kind: "title", options }).expect(200, { suggestions: ["Best pets"] });
+    await suggest({ kind: "items", count: 2 }).expect(200);
+    for (const [, init] of mock.mock.calls) {
+      expect(JSON.parse(init.body)).toMatchObject({ model: "gpt-6-luna", reasoning: { effort: "high" } });
+    }
+    expect(mock.mock.calls.map(call => JSON.parse(JSON.parse(call[1].body).input))).toEqual([
+      input, { kind: "title", options, prompt: "" }, { kind: "items", count: 2, prompt: "" }
+    ]);
+    await suggest({ ...input, minWords: 1, maxWords: 1 }).expect(200);
+    await suggest({ ...input, maxWords: 1 }).expect(200);
+    const beforeRetry = mock.mock.calls.length;
+    await suggest({ ...input, minWords: 2 }).expect(502);
+    expect(mock).toHaveBeenCalledTimes(beforeRetry + 2);
+    mock.mockResolvedValueOnce(Response.json({ status: "incomplete" }));
+    await suggest(input).expect(502);
+  } finally {
+    env.openaiApiKey = original;
+    vi.unstubAllGlobals();
+  }
 });

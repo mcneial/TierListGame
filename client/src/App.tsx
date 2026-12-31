@@ -1,3 +1,4 @@
+import { Suggestions } from "./Suggestions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import {
@@ -681,7 +682,7 @@ function AppContent() {
                   </select>
                   <small>
                     {gameMode === "chaos"
-                      ? "Everyone contributes ideas, then gets 5–10 random items to name and rank. The creation timer starts after the draw."
+                      ? "Everyone contributes at least 5 distinct ideas, then gets 5–10 random items to name and rank. The creation timer starts after the draw."
                       : "Each player writes and ranks their own list."}
                   </small>
                 </label>
@@ -839,7 +840,7 @@ function AppContent() {
           {chaos && (
             <div className="chaos-info">
               <h3>Chaos Mode</h3>
-              <p>Everyone adds ideas to a shared pool. You’ll get 5–10 random items to turn into a tier list.</p>
+              <p>Everyone adds at least 5 distinct ideas to a shared pool. You’ll get 5–10 random items to turn into a tier list.</p>
             </div>
           )}
           <p className="hint">
@@ -896,6 +897,7 @@ function AppContent() {
       {sessionData.view.kind === "concepts" && (
         <ConceptRound
           key={sessionData.view.phaseId}
+          aiSession={sessionData.aiEnabled ? session : undefined}
           view={sessionData.view}
           playerCount={sessionData.players.length}
           busy={actionBusy}
@@ -957,6 +959,10 @@ function AppContent() {
                   />
                 </label>
 
+                {sessionData.aiEnabled && (
+                  <Suggestions session={session} kind="title" options={authoringDraft.options}
+                    onApply={title => updateAuthoringDraft(draft => ({ ...draft, title }))} />
+                )}
                 {chaos ? (
                   <details className="chaos-tiers">
                     <summary>Customize tiers</summary>
@@ -983,6 +989,21 @@ function AppContent() {
                           Add option
                         </button>
                       </div>
+                      {sessionData.aiEnabled && (
+                        <Suggestions session={session} kind="items" title={authoringDraft.title}
+                          available={100 - authoringDraft.options.filter(option => option.trim()).length}
+                          onApply={items => updateAuthoringDraft(draft => {
+                            const options = [...draft.options];
+                            const placements = [...draft.placements];
+                            for (const item of items) {
+                              const blank = options.findIndex(option => !option.trim());
+                              const index = blank < 0 ? options.length : blank;
+                              options[index] = item;
+                              placements[index] = null;
+                            }
+                            return { ...draft, options, placements };
+                          })} />
+                      )}
                       {authoringDraft.options.map((option, index) => (
                         <div className="inline-editor" key={`option-${index}`}>
                           <textarea
@@ -1329,7 +1350,8 @@ function durationLabel(seconds: number) {
   return seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} sec`;
 }
 
-function ConceptRound({ view, playerCount, busy, onReady }: {
+function ConceptRound({ aiSession, view, playerCount, busy, onReady }: {
+  aiSession?: StoredSession;
   view: Extract<SessionResponse["view"], { kind: "concepts" }>;
   playerCount: number;
   busy: boolean;
@@ -1344,9 +1366,8 @@ function ConceptRound({ view, playerCount, busy, onReady }: {
   const tooLong = ideas.some(idea => idea.length > 120);
   const total = new Set([...view.concepts, ...ideas].map(idea => idea.replace(/\s+/g, " ").toLowerCase())).size;
   const tooMany = total > 100 || ideas.length > 100;
-  const remaining = Math.max(0, 5 - view.poolSize);
-  const waiting = view.ready && remaining === 0;
-  const canAdd = view.concepts.length < 100;
+  const remaining = Math.max(0, 5 - total);
+  const waiting = view.ready;
 
   return (
     <section className="panel stack chaos-panel">
@@ -1361,10 +1382,10 @@ function ConceptRound({ view, playerCount, busy, onReady }: {
       <div className="chaos-info" role="status">
         <strong>{view.poolSize} distinct {view.poolSize === 1 ? "idea" : "ideas"} in the pool</strong>
         <p>{remaining
-          ? `We need ${remaining} more to deal. Anyone can add ideas.`
+          ? `Add ${remaining} more distinct ${remaining === 1 ? "idea" : "ideas"} to mark yourself ready.`
           : "When everyone is ready, you’ll each get 5–10 random items to name and rank."}</p>
       </div>
-      {canAdd && !waiting && (
+      {!waiting && (
         <>
           <label className="field">
             <span>One idea per line</span>
@@ -1377,15 +1398,20 @@ function ConceptRound({ view, playerCount, busy, onReady }: {
             />
             <small>{total} / 100 ideas · 120 characters each</small>
           </label>
+          {aiSession && (
+            <Suggestions session={aiSession} kind="items" disabled={busy}
+              available={100 - Math.max(total, ideas.length)}
+              onApply={items => setText(current => [current.trimEnd(), ...items].filter(Boolean).join("\n"))} />
+          )}
           {tooLong && <p role="alert">Keep each idea to 120 characters or fewer.</p>}
           {tooMany && <p role="alert">You can add up to 100 ideas per round.</p>}
           <button
             type="button"
             className="primary-button"
-            disabled={busy || tooLong || tooMany || (view.ready && total === view.concepts.length)}
+            disabled={busy || tooLong || tooMany || remaining > 0}
             onClick={() => onReady(view.phaseId, ideas)}
           >
-            {view.ready ? "Add more ideas" : ideas.length ? "Submit ideas and mark ready" : "Ready without adding ideas"}
+            Submit ideas and mark ready
           </button>
         </>
       )}

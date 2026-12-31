@@ -1,3 +1,4 @@
+import { generateSuggestion, suggestionSchema, WordCountError } from "./suggestions.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import cookieParser from "cookie-parser";
@@ -35,6 +36,8 @@ function getPlayerToken(request: express.Request) {
 
 export function createApp(store: GameStore = new InMemoryGameStore()) {
   const app = express();
+  const aiLimiter = new InMemoryRateLimiter(10);
+  const serverAiLimiter = new InMemoryRateLimiter(200);
   const authRateLimiter = new InMemoryRateLimiter();
   let roomUpdateListener: ((roomCode: string, event: string) => void) | null = null;
 
@@ -61,7 +64,7 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
 
       const { password } = hostAuthorizationSchema.parse(request.body);
       if (password !== env.hostGamePassword) {
-        authRateLimiter.registerFailure(ip);
+        authRateLimiter.record(ip);
         response.status(401).json({ error: "That password was not accepted." });
         return;
       }
@@ -130,7 +133,7 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
 
   app.get("/api/rooms/:code/session", (request, response, next) => {
     try {
-      response.json(store.getSession(request.params.code, getPlayerToken(request)));
+      response.json({ ...store.getSession(request.params.code, getPlayerToken(request)), aiEnabled: Boolean(env.openaiApiKey) });
     } catch (error) {
       next(error);
     }
@@ -141,6 +144,37 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
       const room = store.startGame(request.params.code, getPlayerToken(request));
       notifyRoomUpdated(room.code, "game:start");
       response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/rooms/:code/suggestions", async (request, response, next) => {
+    try {
+      const token = request.header("x-player-token");
+      if (!token) return response.status(401).json({ error: "Join a room first." });
+      const { view, room, currentPlayer } = store.getSession(request.params.code, token);
+      const input = suggestionSchema.parse(request.body);
+      const pool = view.kind === "concepts";
+      const allowed = pool
+        ? input.kind === "items" && !input.title && !view.ready
+        : view.kind === "authoring" && !view.submitted && (input.kind === "title" || room.gameMode === "classic");
+      if (!allowed) return response.status(403).json({ error: "Suggestions are unavailable in this phase." });
+      if (!env.openaiApiKey) return response.status(503).json({ error: "AI is not configured for this server." });
+      if (aiLimiter.isBlocked(currentPlayer.id) || serverAiLimiter.isBlocked("all")) {
+        return response.status(429).json({ error: "You've reached the AI limit. Try again in a few minutes." });
+      }
+      aiLimiter.record(currentPlayer.id);
+      serverAiLimiter.record("all");
+      try {
+        const suggestions = await generateSuggestion(input, pool);
+        response.json({ suggestions });
+      } catch (error) {
+        if (error instanceof WordCountError) {
+          return response.status(502).json({ error: "AI missed your word limits twice. Try again or adjust the range." });
+        }
+        response.status(502).json({ error: "Couldn't generate suggestions. Please try again." });
+      }
     } catch (error) {
       next(error);
     }

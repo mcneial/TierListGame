@@ -1349,3 +1349,29 @@ button.option-chip {
   color: #fff1d0;
   padding: 6px 10px;
 }
+
+.ai-helper {
+  margin: 8px 0;
+  padding: 10px 14px;
+  border: 1px solid #ffffff24;
+  border-radius: 14px;
+  background: #ffcc6608;
+}
+
+.ai-helper summary {
+  cursor: pointer;
+  color: #ffda8a;
+  font-weight: 700;
+}
+
+.ai-helper .stack { margin-top: 14px; }
+.ai-word-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.ai-helper small { color: #ccc2b5; }
+.ai-guidance { display: flex; align-items: center; gap: 8px; }
+.ai-guidance input { accent-color: #ffda8a; width: 18px; height: 18px; }
