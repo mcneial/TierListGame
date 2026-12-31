@@ -190,7 +190,7 @@ function TierBoardEditor({
     setSelectedOptionIndex(null);
   };
 
-  const drag = useTierDrag(options, Boolean(readOnly), assignOption);
+  const drag = useTierDrag(options, Boolean(readOnly), setSelectedOptionIndex, assignOption);
   const activeIndex = drag.dragged ?? selectedOptionIndex;
   const canUnassign = activeIndex !== null && safePlacements[activeIndex] != null;
 
@@ -203,7 +203,7 @@ function TierBoardEditor({
             <p className="eyebrow">{eyebrowLabel ?? (selectedPlayerName ? `${selectedPlayerName}'s answer` : "Tier board")}</p>
             {!selectedPlayerName && <h3>{title}</h3>}
           </div>
-          {!readOnly && <p className="hint">Drag the grip to a tier, or tap an item then its tier.</p>}
+          {!readOnly && <p className="hint">Hold and drag any card, or tap a card then a tier.</p>}
         </div>
       )}
 
@@ -1422,7 +1422,7 @@ function TelephoneTurn({ view, playerCount, busy, onSave, onError, onSubmit }: {
           <div>
             <h2>{ranking ? "Rank these blind" : "Write a funny tier list title"}</h2>
             <p>{ranking
-              ? "Drag the grip or tap an item then its tier. Someone else will decide what you were ranking."
+              ? "Hold and drag any card, or tap a card then a tier. Someone else will decide what you were ranking."
               : "These rankings are locked. Give them a title the ranker won’t see coming."}</p>
           </div>
           <TierBoardEditor

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "./App";
 
 import { loadStoredSession, saveStoredSession } from "./storage";
@@ -156,26 +156,40 @@ test("previews guided items before filling blanks and unlocks title guidance at 
     .mockResolvedValueOnce(Response.json({ suggestions: ["Best travel buddies"] }));
   vi.stubGlobal("fetch", request);
   render(<App />);
-  fireEvent.click(await screen.findByText("Generate a title with AI"));
+  const titleButton = await screen.findByRole("button", { name: "Create a title for me" });
+  const optionsButton = screen.getByRole("button", { name: "Create options for me" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.click(titleButton);
+  expect(screen.getByRole("dialog", { name: "Create a title for me" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: /at least 5/ })).toBeDisabled();
-  fireEvent.click(screen.getByText("Generate items with AI"));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(optionsButton);
+  expect(screen.getByRole("dialog", { name: "Create options for me" })).toBeVisible();
   fireEvent.change(screen.getByLabelText("Number of items"), { target: { value: "2" } });
   fireEvent.change(screen.getByLabelText("Min words per item"), { target: { value: "2" } });
   fireEvent.change(screen.getByLabelText("Max words per item"), { target: { value: "1" } });
-  expect(screen.getAllByText("Generate")[1]).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Min words per item"), { target: { value: "1" } });
   fireEvent.click(screen.getByLabelText("Use my list title"));
-  fireEvent.click(screen.getAllByText("Generate")[1]);
+  fireEvent.click(screen.getByRole("button", { name: "Generate" }));
   const preview = await screen.findByDisplayValue("Goose Finch");
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ kind: "items", count: 2, minWords: 1, maxWords: 1, title: "Pets", prompt: "" });
   expect(screen.getByLabelText("Option 2")).toHaveValue("");
   fireEvent.change(preview, { target: { value: "Duck\nFinch" } });
-  fireEvent.click(screen.getByText("Add items"));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Option 2")).toHaveValue("");
+  fireEvent.click(optionsButton);
+  expect(screen.getByRole("textbox", { name: /Suggested items/ })).toHaveValue("Duck\nFinch");
+  fireEvent.click(screen.getByRole("button", { name: "Add items" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Option 2")).toHaveValue("Duck");
   expect(screen.getByLabelText("Option 3")).toHaveValue("Cat");
+  fireEvent.click(titleButton);
   fireEvent.click(screen.getByLabelText("Use my 5 items"));
-  fireEvent.click(screen.getAllByText("Generate")[0]);
-  fireEvent.click(await screen.findByText("Use title"));
+  fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Use title" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Tier list title")).toHaveValue("Best travel buddies");
   expect(JSON.parse(request.mock.calls[2][1].body).options).toEqual(["Dog", "Duck", "Cat", "Rat", "Finch"]);
 });
@@ -459,7 +473,7 @@ test("ranking cards distinguish pending, selected and ranked items and update af
   expect(screen.getByText("Pass my rankings")).toBeDisabled();
 });
 
-test("dragging assigns a card once, cancels on Escape, and lets a ranked chip be dropped on Unassign", async () => {
+test("touch swipes scroll, a short hold drags a card, and the grip drags immediately", async () => {
   saveStoredSession(session);
   const draft = { ...createDefaultDraft(), tiers: ["Good", "Bad"], options: ["Tea", "Coffee"], placements: [null, null] };
   const state = { ...snapshot, view: { ...snapshot.view, draft } };
@@ -470,33 +484,49 @@ test("dragging assigns a card once, cancels on Escape, and lets a ranked chip be
   const originalHitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
   const hitTest = vi.fn();
   Object.defineProperty(document, "elementFromPoint", { configurable: true, value: hitTest });
-  const pointer = (element: HTMLElement, type: string, y: number) => {
+  const pointer = (element: HTMLElement, type: string, y: number, pointerType: "mouse" | "touch") => {
     const event = new MouseEvent(type, { bubbles: true, clientX: 100, clientY: y });
-    Object.assign(event, { pointerId: 1, pointerType: "mouse", isPrimary: true });
+    Object.assign(event, { pointerId: 1, pointerType, isPrimary: true });
     fireEvent(element, event);
   };
-  const start = (element: HTMLElement, target: HTMLElement) => {
+  const start = (element: HTMLElement, target: HTMLElement, type: "mouse" | "touch", origin = element) => {
     element.setPointerCapture = vi.fn();
     hitTest.mockReturnValue(target);
-    pointer(element, "pointerdown", 300);
-    pointer(element, "pointermove", 150);
+    pointer(origin, "pointerdown", 300, type);
+    pointer(element, "pointermove", 150, type);
   };
+  vi.useFakeTimers();
   try {
-    start(tea, screen.getByText("Good"));
+    const text = within(tea).getByText("Tea");
+    start(tea, screen.getByText("Good"), "touch", text);
+    act(() => vi.advanceTimersByTime(250));
+    pointer(tea, "pointerup", 150, "touch");
+    expect(tea).toHaveTextContent("Unranked");
+
+    pointer(text, "pointerdown", 300, "touch");
+    act(() => vi.advanceTimersByTime(219));
+    expect(tea).toHaveAttribute("aria-pressed", "false");
+    act(() => vi.advanceTimersByTime(1));
+    pointer(tea, "pointermove", 150, "touch");
     expect(screen.getByText("Good").parentElement).toHaveClass("drop-target");
-    pointer(tea, "pointerup", 150);
+    pointer(tea, "pointerup", 150, "touch");
     fireEvent.click(tea, { detail: 1 });
     expect(tea).toHaveTextContent("Ranked · Good");
     expect(screen.queryByText("Close")).not.toBeInTheDocument();
     const chip = screen.getByRole("button", { name: "1. Tea" });
-    start(chip, screen.getByText("Bad"));
+    start(chip, screen.getByText("Bad"), "mouse");
     fireEvent.keyDown(window, { key: "Escape" });
-    pointer(chip, "pointerup", 150);
+    pointer(chip, "pointerup", 150, "mouse");
     expect(tea).toHaveTextContent("Ranked · Good");
-    start(chip, screen.getByText("Unassign"));
-    pointer(chip, "pointerup", 150);
+    start(chip, screen.getByText("Unassign"), "touch", chip.querySelector<HTMLElement>(".drag-grip")!);
+    pointer(chip, "pointerup", 150, "touch");
     expect(tea).toHaveTextContent("Unranked");
     expect(screen.getByRole("heading", { name: /0 of 2 ranked/ })).toBeVisible();
+
+    // A tap still opens the picker when the browser omits the synthetic click.
+    pointer(tea, "pointerdown", 300, "touch");
+    pointer(tea, "pointerup", 300, "touch");
+    expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
   } finally {
     if (originalHitTest) Object.defineProperty(document, "elementFromPoint", originalHitTest);
     else Reflect.deleteProperty(document, "elementFromPoint");

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 
+const TOUCH_HOLD_MS = 220;
+
 type Drag = {
   pointerId: number;
   index: number;
@@ -20,6 +22,7 @@ function destinationAt(board: HTMLElement, x: number, y: number) {
 export function useTierDrag(
   options: string[],
   readOnly: boolean,
+  select: (index: number) => void,
   assign: (index: number, tier: number | null) => void
 ) {
   const board = useRef<HTMLElement>(null);
@@ -51,7 +54,7 @@ export function useTierDrag(
     };
     // A swipe on the text scrolls normally. The grip can be dragged immediately.
     if (event.pointerType === "touch" && !(event.target as Element).closest(".drag-grip")) {
-      drag.hold = window.setTimeout(() => activate(drag), 220);
+      drag.hold = window.setTimeout(() => activate(drag), TOUCH_HOLD_MS);
     }
     pointer.current = drag;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -71,7 +74,15 @@ export function useTierDrag(
     const drag = pointer.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     cancel();
-    if (!drag.active || readOnly || !board.current) return;
+    if (readOnly || !board.current) return;
+    if (!drag.active) {
+      // Mobile browsers can suppress the click after a quick swipe.
+      if (event.pointerType === "touch") {
+        ignoreClick.current = true;
+        select(drag.index);
+      }
+      return;
+    }
     const drop = destinationAt(board.current, event.clientX, event.clientY);
     if (drop !== undefined) assign(drag.index, drop === "unassign" ? null : Number(drop));
   }
@@ -105,7 +116,10 @@ export function useTierDrag(
       const { x, y } = drag;
       const edge = Math.min(84, window.innerHeight / 6);
       const speed = Math.max(0, y - (window.innerHeight - edge)) - Math.max(0, edge - y);
-      if (speed) window.scrollBy(0, Math.sign(speed) * Math.ceil(Math.abs(speed) / 4));
+      // A card can start near an edge. Keep the tiers still while dragging away from it.
+      if (speed * (y - drag.startY) > 0) {
+        window.scrollBy(0, Math.sign(speed) * Math.ceil(Math.abs(speed) / 4));
+      }
       const half = preview.current.offsetWidth / 2 + 6;
       const left = Math.max(half, Math.min(window.innerWidth - half, x));
       preview.current.style.transform = `translate(${left}px, ${y}px) translate(-50%, ${y < 85 ? "20px" : "calc(-100% - 20px)"})`;

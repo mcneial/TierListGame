@@ -586,34 +586,37 @@ button.option-chip,
 }
 
 button.option-chip {
-  padding-left: 30px;
+  min-height: 46px;
+  padding-left: 44px;
 }
 
 .drag-grip {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 28px;
+  width: 44px;
   display: grid;
   place-items: center;
   touch-action: none;
-  color: #f9e8cb99;
+  color: #f9e8cbcc;
 }
 
 .drag-grip::before {
   content: "";
-  width: 12px;
-  height: 18px;
-  background: radial-gradient(circle, currentColor 1.5px, transparent 1.7px) 0 0 / 6px 6px;
+  width: 18px;
+  height: 27px;
+  background: radial-gradient(circle, currentColor 2.2px, transparent 2.5px) 0 0 / 9px 9px;
 }
 
 .option-card .drag-grip {
   inset: 0 0 auto auto;
-  width: 32px;
-  height: 40px;
+  height: 44px;
 }
 
-.option-card .option-text {
-  padding-right: 14px;
+.option-card .option-text::before {
+  content: "";
+  float: right;
+  width: 26px;
+  height: 26px;
 }
 
 .dragging .assignment-sheet {
@@ -1279,10 +1282,6 @@ ol {
   font-size: 1.1rem;
 }
 
-button.option-chip {
-  min-height: 44px;
-}
-
 .tier-label:enabled {
   box-shadow: inset 0 0 0 2px #fff8;
 }
@@ -1411,7 +1410,7 @@ button.option-chip {
   margin: 0;
 }
 
-.chaos-panel textarea {
+.chaos-panel > .field textarea {
   line-height: 1.6;
   min-height: 145px;
 }
@@ -1454,21 +1453,71 @@ button.option-chip {
   padding: 6px 10px;
 }
 
-.ai-helper {
-  margin: 8px 0;
+.ai-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  gap: 8px;
   padding: 10px 14px;
-  border: 1px solid #ffffff24;
-  border-radius: 14px;
-  background: #ffcc6608;
-}
-
-.ai-helper summary {
-  cursor: pointer;
+  border-color: #ffce7238;
+  background: #ffcc6610;
   color: #ffda8a;
   font-weight: 700;
 }
 
-.ai-helper .stack { margin-top: 14px; }
+.ai-trigger:hover { background: #ffcc661c; }
+.subpanel > .ai-trigger { margin-top: 10px; }
+
+body:has(.ai-dialog[open]) { overflow: hidden; }
+
+.ai-dialog {
+  width: min(460px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  scroll-padding-block: 70px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  border: 1px solid #ffe8bb38;
+  border-radius: 22px;
+  background: #201f1e;
+  color: inherit;
+  box-shadow: 0 24px 72px #0008;
+}
+
+.ai-dialog::backdrop {
+  background: #090706b8;
+  backdrop-filter: blur(4px);
+}
+
+.ai-dialog header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid #ffe8bb1a;
+  background: inherit;
+}
+
+.ai-dialog h2 { font-size: clamp(1.1rem, 5.4vw, 1.25rem); }
+.ai-dialog header button {
+  flex: 0 0 40px;
+  height: 40px;
+  padding: 0;
+  font-size: 1.5rem;
+  border-radius: 50%;
+}
+
+.ai-dialog > .stack { padding: 18px; }
+.ai-dialog .stack { gap: 12px; }
+.ai-dialog small { color: #ccc2b5; }
+.ai-dialog [role="alert"] { color: #ffb6a6; }
+
 .ai-word-range {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1476,9 +1525,8 @@ button.option-chip {
   align-items: end;
 }
 
-.ai-helper small { color: #ccc2b5; }
 .ai-guidance { display: flex; align-items: center; gap: 8px; }
-.ai-guidance input { accent-color: #ffda8a; width: 18px; height: 18px; }
+.ai-guidance input { accent-color: #ffda8a; flex: 0 0 18px; height: 18px; }
 
 .telephone-panel {
   width: min(100%, 920px);
