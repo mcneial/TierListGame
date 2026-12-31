@@ -35,6 +35,29 @@ test("keeps the session after a network failure and retries with the saved token
   expect(request.mock.calls[1][1].headers["x-player-token"]).toBe(session.playerToken);
 });
 
+test("retains and retries an edit made while reconnecting to the same room", async () => {
+  saveStoredSession(session);
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const title = await screen.findByLabelText("Tier list title");
+  vi.useFakeTimers();
+  const emit = (name: string) => socketOn.mock.calls.find(([event]) => event === name)![1]();
+  act(() => emit("disconnect"));
+  expect(screen.getByText(/Reconnecting to your room/)).toBeVisible();
+  fireEvent.change(title, { target: { value: "Still here" } });
+  await act(() => vi.advanceTimersByTimeAsync(700));
+  expect(request).toHaveBeenCalledTimes(1);
+  await act(async () => emit("room:state"));
+  expect(screen.queryByText(/Reconnecting to your room/)).not.toBeInTheDocument();
+  expect(title).toHaveValue("Still here");
+  await act(() => vi.advanceTimersByTimeAsync(700));
+  expect(JSON.parse(request.mock.calls[2][1].body).title).toBe("Still here");
+});
+
 test("only autosaves local edits and keeps edits made during a save", async () => {
   saveStoredSession(session);
   let finishSave!: (response: Response) => void;
@@ -329,7 +352,9 @@ test("coalesces room updates and ignores a session read that predates a private 
   const update = socketOn.mock.calls.find(([event]) => event === "room:state")![1];
   vi.useFakeTimers();
   fireEvent.change(title, { target: { value: "New title" } });
-  for (let i = 0; i < 10; i++) update();
+  act(() => {
+    for (let i = 0; i < 10; i++) update();
+  });
   expect(request).toHaveBeenCalledTimes(2);
   await act(() => vi.advanceTimersByTimeAsync(600));
   expect(request.mock.calls[2][1].method).toBe("PUT");

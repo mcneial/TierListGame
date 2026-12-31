@@ -240,6 +240,19 @@ select:focus-visible {
   padding-left: 20px;
 }
 
+.reconnecting {
+  position: sticky;
+  z-index: 10;
+  top: 12px;
+  justify-self: center;
+  padding: 10px 18px;
+  background: #30261a;
+  border: 1px solid #ffda7880;
+  border-radius: 18px;
+  color: #ffda78;
+  pointer-events: none;
+}
+
 .fixed-error {
   position: sticky;
   bottom: 16px;

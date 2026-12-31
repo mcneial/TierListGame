@@ -29,6 +29,7 @@ export interface Answer {
   authorId: string;
   placements: Array<number | null>;
   starRating: number | null;
+  elapsedMs?: number;
   submitted: boolean;
   finalized: boolean;
   updatedAt: number;
@@ -70,6 +71,7 @@ export interface TelephoneList {
 export interface RoundState {
   randomRoleSettings?: AnswerKeyRoles;
   guessOrder?: string[];
+  guessPauseMs?: number;
   telephone?: { lists: TelephoneList[]; revealed: boolean };
   conceptsByPlayerId: Record<string, string[]>;
   phaseId: string;
@@ -87,6 +89,8 @@ export interface RoundState {
 }
 
 export interface Room {
+  // Absolute cleanup deadline for a room with no connected sockets.
+  expiresAt?: number;
   answerKey?: AnswerKeyRoles;
   gameMode: GameMode;
   code: string;

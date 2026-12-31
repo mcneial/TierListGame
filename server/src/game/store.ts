@@ -150,7 +150,7 @@ function cloneDraftWithTimestamps(draft: AuthoringDraft): AuthoringDraft {
   };
 }
 
-const EMPTY_ROOM_TTL = 30 * 60 * 1000;
+export const EMPTY_ROOM_TTL = 30 * 60 * 1000;
 
 export class InMemoryGameStore implements GameStore {
   private readonly roomsByCode = new Map<string, Room>();
@@ -158,18 +158,42 @@ export class InMemoryGameStore implements GameStore {
   private readonly roomsBySocket = new Map<string, Room>();
   private readonly expiryTimers = new Map<Room, NodeJS.Timeout>();
 
-  private updateExpiry(room: Room) {
+  onRoomChange?: (room: Room) => void;
+
+  rooms() {
+    return this.roomsByCode.values();
+  }
+
+  restoreRoom(room: Room, expiresAt: number) {
+    if (this.roomsByCode.has(room.code) || !(expiresAt > Date.now())) return false;
+    for (const player of room.players) {
+      player.connected = false;
+      delete player.socketId;
+    }
+    this.roomsByCode.set(room.code, room);
+    this.updateExpiry(room, expiresAt);
+    return true;
+  }
+
+  private changed(room: Room) {
+    this.onRoomChange?.(room);
+    return room;
+  }
+
+  private updateExpiry(room: Room, expiresAt = Date.now() + EMPTY_ROOM_TTL) {
     clearTimeout(this.expiryTimers.get(room));
     this.expiryTimers.delete(room);
     if (room.players.some((player) => player.socketId)) {
+      delete room.expiresAt;
       return;
     }
 
     // Also cover rooms created over HTTP where no socket ever connects.
+    room.expiresAt = expiresAt;
     const timer = setTimeout(() => {
       this.roomsByCode.delete(room.code);
       this.expiryTimers.delete(room);
-    }, EMPTY_ROOM_TTL);
+    }, expiresAt - Date.now());
     this.expiryTimers.set(room, timer.unref());
   }
 
@@ -206,6 +230,7 @@ export class InMemoryGameStore implements GameStore {
 
     this.roomsByCode.set(code, room);
     this.updateExpiry(room);
+    this.changed(room);
     return { room, playerToken };
   }
 
@@ -247,6 +272,7 @@ export class InMemoryGameStore implements GameStore {
     }
 
     this.updateExpiry(room);
+    this.changed(room);
     return { room, playerToken };
   }
 
@@ -269,6 +295,7 @@ export class InMemoryGameStore implements GameStore {
     player.playerToken = randomUUID();
     player.socketId = undefined;
     this.updateExpiry(room);
+    this.changed(room);
     return { room, playerToken: player.playerToken };
   }
 
@@ -283,7 +310,7 @@ export class InMemoryGameStore implements GameStore {
     player.socketId = socketId;
     this.roomsBySocket.set(socketId, room);
     this.updateExpiry(room);
-    return room;
+    return this.changed(room);
   }
 
   disconnectSocket(socketId: string) {
@@ -298,7 +325,7 @@ export class InMemoryGameStore implements GameStore {
       player.socketId = undefined;
     }
     this.updateExpiry(room);
-    return room;
+    return this.changed(room);
   }
 
   getSession(code: string, playerToken: string): SessionResponse {
@@ -319,7 +346,7 @@ export class InMemoryGameStore implements GameStore {
       room.answerKey = settings.gameMode === "answerKey" ? { judgeId: null, creatorId: null } : undefined;
     }
     Object.assign(room, settings);
-    return room;
+    return this.changed(room);
   }
 
   setAnswerKeyRoles(code: string, playerToken: string, roles: AnswerKeyRoles) {
@@ -334,7 +361,7 @@ export class InMemoryGameStore implements GameStore {
       }
     }
     room.answerKey = { ...roles };
-    return room;
+    return this.changed(room);
   }
 
   startGame(code: string, playerToken: string) {
@@ -376,7 +403,7 @@ export class InMemoryGameStore implements GameStore {
       currentReviewIndex: 0
     };
 
-    return room;
+    return this.changed(room);
   }
 
   submitConcepts(code: string, playerToken: string, phaseId: string, concepts: string[]) {
@@ -399,7 +426,7 @@ export class InMemoryGameStore implements GameStore {
     }
     round.conceptsByPlayerId[player.id] = ideas;
     if (Object.keys(round.conceptsByPlayerId).length < room.players.length) {
-      return room;
+      return this.changed(room);
     }
 
     if (room.gameMode === "telephone") {
@@ -418,7 +445,7 @@ export class InMemoryGameStore implements GameStore {
       round.telephone = { lists: shuffle(lists), revealed: false };
       room.phase = "ranking";
       round.phaseId = randomUUID();
-      return room;
+      return this.changed(room);
     }
 
     const pool = distinctConcepts(Object.values(round.conceptsByPlayerId).flat());
@@ -440,7 +467,7 @@ export class InMemoryGameStore implements GameStore {
     room.phase = "authoring";
     round.phaseId = randomUUID();
     round.authoringDeadline = room.authoringSeconds ? Date.now() + room.authoringSeconds * 1000 : null;
-    return room;
+    return this.changed(room);
   }
 
   saveTelephone(code: string, playerToken: string, input: TelephoneInput) {
@@ -477,7 +504,7 @@ export class InMemoryGameStore implements GameStore {
         room.phase = "review";
       }
     }
-    return room;
+    return this.changed(room);
   }
 
   saveOwnList(code: string, playerToken: string, draftInput: TierListInput, submit: boolean) {
@@ -534,7 +561,7 @@ export class InMemoryGameStore implements GameStore {
       } else {
         round.draftsByPlayerId[player.id] = draft;
       }
-      return room;
+      return this.changed(room);
     }
 
     if (submit) {
@@ -571,7 +598,7 @@ export class InMemoryGameStore implements GameStore {
     }
 
     this.maybeAdvanceFromAuthoring(room);
-    return room;
+    return this.changed(room);
   }
 
   savePeerAnswer(code: string, playerToken: string, authorId: string, input: AnswerInput, submit: boolean) {
@@ -620,11 +647,14 @@ export class InMemoryGameStore implements GameStore {
     answer.updatedAt = Date.now();
 
     if (submit) {
+      if (room.answerKey) {
+        answer.elapsedMs = Math.max(0, answer.updatedAt - authoredList.submittedAt - (round.guessPauseMs ?? 0));
+      }
       round.guessOrder?.push(player.id);
       this.startListTimer(room, player.id);
     }
     this.maybeAdvanceFromPeerAnswering(room);
-    return room;
+    return this.changed(room);
   }
 
   submitPrediction(code: string, playerToken: string, promptId: string, tier: number) {
@@ -643,7 +673,7 @@ export class InMemoryGameStore implements GameStore {
     if (Object.values(round.predictions).every(queue => queue.every(entry => entry.guess !== null))) {
       room.phase = "review";
     }
-    return room;
+    return this.changed(room);
   }
 
   saveReviewAnswer(code: string, playerToken: string, input: AnswerInput & { reviewId: string }) {
@@ -679,7 +709,7 @@ export class InMemoryGameStore implements GameStore {
     answer.placements = [...validated.placements];
     answer.starRating = player.id === currentAuthorId ? null : validated.starRating;
     answer.updatedAt = Date.now();
-    return room;
+    return this.changed(room);
   }
 
   advanceReview(code: string, playerToken: string, reviewId?: string) {
@@ -694,7 +724,7 @@ export class InMemoryGameStore implements GameStore {
 
     if (room.answerKey) {
       room.phase = "awards";
-      return room;
+      return this.changed(room);
     }
 
     if (round.telephone) {
@@ -710,7 +740,7 @@ export class InMemoryGameStore implements GameStore {
         throw createError(409, "REVIEW_COMPLETE", "All titles have been revealed.");
       }
       round.reviewId = randomUUID();
-      return room;
+      return this.changed(room);
     }
 
     const currentAuthorId = round.reviewOrder[round.currentReviewIndex];
@@ -734,7 +764,7 @@ export class InMemoryGameStore implements GameStore {
       round.currentReviewIndex += 1;
       round.reviewId = randomUUID();
     }
-    return room;
+    return this.changed(room);
   }
 
   playAgain(code: string, playerToken: string) {
@@ -762,7 +792,7 @@ export class InMemoryGameStore implements GameStore {
         ? settings
         : { judgeId: null, creatorId: null };
     }
-    return room;
+    return this.changed(room);
   }
 
   private startListTimer(room: Room, playerId: string) {
@@ -782,7 +812,7 @@ export class InMemoryGameStore implements GameStore {
     if (room.answerKey && room.phase === "peerAnswering" && phaseId === round.phaseId && action === "end") {
       // Only explicit submissions count. Never promote an autosave to a timed guess.
       room.phase = "review";
-      return room;
+      return this.changed(room);
     }
     if (getPhaseTimer(room, player.id)?.id !== phaseId) {
       throw createError(409, "STALE_TIMER", "This timer is no longer active.");
@@ -802,7 +832,7 @@ export class InMemoryGameStore implements GameStore {
     } else {
       this.finishPeerAnswers(room);
     }
-    return room;
+    return this.changed(room);
   }
 
   private finishAuthoring(room: Room) {

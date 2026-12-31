@@ -76,7 +76,7 @@ export function answerKeyResults(round: RoundState, players: Player[], judgeId: 
     const result: AnswerKeyScore = {
       playerId,
       username: players.find(player => player.id === playerId)!.username,
-      elapsedMs: Math.max(0, answer.updatedAt - list.submittedAt),
+      elapsedMs: answer.elapsedMs ?? Math.max(0, answer.updatedAt - list.submittedAt),
       score: predictionPoints(totalDistance / key.length, list.tiers.length),
       exact: distances.filter(distance => distance === 0).length,
       placements,

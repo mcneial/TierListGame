@@ -364,6 +364,7 @@ function AppContent() {
   const [sessionData, setSessionData] = useState<SessionResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hostPassword, setHostPassword] = useState("");
   const [hostUsername, setHostUsername] = useState("");
@@ -499,11 +500,17 @@ function AppContent() {
       });
     });
 
+    socket.on("disconnect", reason => {
+      if (reason !== "io client disconnect") setReconnecting(true);
+    });
+
     socket.on("room:state", () => {
+      setReconnecting(false);
       void refreshSession(session);
     });
 
     socket.on("room:error", (payload: { error: string }) => {
+      setReconnecting(false);
       setError(payload.error);
     });
 
@@ -581,27 +588,28 @@ function AppContent() {
   const peerAuthorId = view?.kind === "peerAnswering" ? view.currentList?.authorId : null;
   const reviewId = view?.kind === "review" || view?.kind === "telephoneReview" ? view.reviewId : null;
 
+  // Retry pending edits when the room reconnects after a restart.
   useAutosave(authoringDirtyRef, () => {
-    if (!session || !canEditList) {
+    if (reconnecting || !session || !canEditList) {
       return;
     }
     const draft = serializeDraftForAutosave(authoringDraft);
     if (draft.options.length && draft.tiers.length >= 2) {
       return saveOwnDraft(session, draft);
     }
-  }, setError, [authoringDraft, session, canEditList], privateDraftSaved);
+  }, setError, [authoringDraft, session, canEditList, reconnecting], privateDraftSaved);
 
   useAutosave(peerDirtyRef, () => {
-    if (session && peerAuthorId) {
+    if (!reconnecting && session && peerAuthorId) {
       return savePeerAnswer(session, peerAuthorId, peerAnswerDraft);
     }
-  }, setError, [peerAnswerDraft, session, peerAuthorId], privateDraftSaved);
+  }, setError, [peerAnswerDraft, session, peerAuthorId, reconnecting], privateDraftSaved);
 
   useAutosave(reviewDirtyRef, () => {
-    if (session && reviewId) {
+    if (!reconnecting && session && reviewId) {
       return saveReviewAnswer(session, reviewId, reviewAnswerDraft);
     }
-  }, setError, [reviewAnswerDraft, session, reviewId]);
+  }, setError, [reviewAnswerDraft, session, reviewId, reconnecting]);
 
   const persistNewSession = async (nextSession: StoredSession) => {
     saveStoredSession(nextSession);
@@ -676,6 +684,7 @@ function AppContent() {
     setSessionData(null);
     setMode("landing");
     setEditingSettings(false);
+    setReconnecting(false);
     setHostPassword("");
     setJoinRoomCode("");
     setJoinUsername("");
@@ -897,6 +906,7 @@ function AppContent() {
 
   return (
     <main className="shell room-shell">
+      {reconnecting && <p role="status" className="reconnecting">Reconnecting to your room…</p>}
       <header className="topbar room-topbar">
         <div className="room-title-block">
           <h1>Tier List Game</h1>
@@ -1041,7 +1051,7 @@ function AppContent() {
           key={view.phaseId}
           view={view}
           playerCount={sessionData.players.length}
-          busy={actionBusy}
+          busy={actionBusy || reconnecting}
           onSave={draft => saveTelephone(session, view.phaseId, draft, false)}
           onError={setError}
           onSubmit={draft => runRoomAction(() => saveTelephone(session, view.phaseId, draft, true), "telephone:submitted")}
@@ -1416,7 +1426,7 @@ function AppContent() {
           onReturnToLobby={sessionData.currentPlayer.isHost ? confirmReturnToLobby : undefined} />
       )}
 
-      {error && <p role="alert" className="error-banner fixed-error">{error}</p>}
+      {!reconnecting && error && <p role="alert" className="error-banner fixed-error">{error}</p>}
     </main>
   );
 }
