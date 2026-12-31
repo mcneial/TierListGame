@@ -135,7 +135,12 @@ test("restores private autosaves without broadcasting and publishes submissions 
   await host.post(`${url}/start`).set("x-player-token", tokens[0]).expect(200);
   const notify = vi.fn();
   setRoomUpdateListener(notify);
-  const list = { title: "Fruit", tiers: ["Top", "Bottom"], options: ["Pear", "Peach"], placements: [0, 1] };
+  const invalid = await request(app).post(`${url}/my-list/submit`).set("x-player-token", tokens[0])
+    .send({ title: " ", tiers: ["High", "high"], options: [], placements: [] }).expect(400);
+  expect(invalid.body.error).toContain("Tier list title is required.");
+  expect(invalid.body.error).toContain("at least 5 options");
+  expect(invalid.body.error).toContain("Tier names must be unique.");
+  const list = { title: "Fruit", tiers: ["S", "A", "B", "C", "D", "F"], options: ["Pear", "Peach", "Apple", "Fig", "Lime"], placements: [0, 1, 2, 3, 5] };
   await request(app).put(`${url}/my-list`).set("x-player-token", tokens[0]).send(list).expect(200, { ok: true });
   expect(await read(tokens[0])).toMatchObject({ draft: list, readyCount: 0 });
   expect((await read(tokens[1])).draft.title).toBe("");
@@ -145,7 +150,7 @@ test("restores private autosaves without broadcasting and publishes submissions 
     await request(app).post(`${url}/my-list/submit`).set("x-player-token", token).send(list).expect(200);
     expect(notify).toHaveBeenLastCalledWith(body.roomCode, "tierlist:submitted");
   }
-  const answer = { placements: [1, 0], starRating: 4 };
+  const answer = { placements: [1, 0, 3, 2, 5], starRating: 4 };
   for (const token of tokens) {
     const { currentList } = await read(token);
     const path = `${url}/peer-answers/${currentList.authorId}`;
@@ -187,7 +192,7 @@ test("Answer Key grants item and title suggestions only to the current creator",
     await suggest(guest.playerToken, data).expect(503);
   }
   await request(app).post(`${url}/my-list/submit`).set("x-player-token", guest.playerToken).send({
-    title: "Breakfast", tiers: ["Yes", "No"], options: ["Toast", "Eggs"], placements: [null, null]
+    title: "Breakfast", tiers: ["Yes", "No"], options: ["Toast", "Eggs", "Oats", "Waffles", "Bagels"], placements: Array(5).fill(null)
   }).expect(200);
   await suggest(body.playerToken, { kind: "title" }).expect(403);
   await suggest(guest.playerToken, { kind: "items", count: 3 }).expect(403);

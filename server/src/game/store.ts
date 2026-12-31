@@ -514,7 +514,7 @@ export class InMemoryGameStore implements GameStore {
         throw createError(400, "CHAOS_ITEMS_LOCKED", "Rank the items you were dealt without changing them.");
       }
     }
-    const normalizedPlacements = validated.placements.slice(0, validated.options.length);
+    const normalizedPlacements = validated.options.map((option, index) => option ? validated.placements[index] : null);
     const draft: AuthoringDraft = {
       title: validated.title,
       tiers: validated.tiers,

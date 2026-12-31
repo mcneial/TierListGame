@@ -1,4 +1,4 @@
-import { ensurePlacementLength, normalizeDraft, serializeDraftForAutosave } from "./draftUtils";
+import { ensurePlacementLength, getSubmissionIssues, normalizeDraft, serializeDraftForAutosave } from "./draftUtils";
 
 describe("draftUtils", () => {
   test("normalizes blank options away and matches placements", () => {
@@ -15,6 +15,16 @@ describe("draftUtils", () => {
       options: ["Chips", "Popcorn"],
       placements: [0, 1]
     });
+  });
+
+  test("validates named tiers and only requires rankings from the person answering", () => {
+    const list = {
+      title: "Fruit", tiers: ["Best", "Worst"], options: ["Apple", "Pear", "Orange", "Kiwi", "Fig"],
+      placements: [null, null, null, null, null]
+    };
+    expect(getSubmissionIssues(list, false)).toEqual([]);
+    expect(getSubmissionIssues(list, true)).toEqual(["Place 5 more options in a named tier."]);
+    expect(getSubmissionIssues({ ...list, tiers: ["Only"] }, false)).toEqual(["Name at least 2 tiers."]);
   });
 
   test("extends placement arrays with null values", () => {

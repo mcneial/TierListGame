@@ -25,7 +25,7 @@ export function Suggestions(props: Props) {
   const items = props.kind === "items";
   const limit = items ? props.available : 1;
   const options = items ? [] : props.options.map(value => value.trim()).filter(Boolean);
-  const guidance = items ? props.title?.trim() : options.length >= 5;
+  const canGuide = items ? Boolean(props.title?.trim()) : options.length >= 5;
   const values = preview.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
   const invalid = values.length > limit || values.some(value => value.length > (items ? 120 : 80));
   const amount = Number(count);
@@ -41,8 +41,8 @@ export function Suggestions(props: Props) {
     setError("");
     try {
       const result = await suggest(props.session, items
-        ? { kind: "items", prompt, count: amount, minWords, maxWords, title: guided && guidance ? props.title : undefined }
-        : { kind: "title", prompt, options: guided && guidance ? options : undefined });
+        ? { kind: "items", prompt, count: amount, minWords, maxWords, title: guided && canGuide ? props.title : undefined }
+        : { kind: "title", prompt, options: guided && canGuide ? options : undefined });
       setPreview(result.suggestions.join("\n"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn’t generate suggestions.");
@@ -95,21 +95,20 @@ export function Suggestions(props: Props) {
           )}
           {items && (rangeError
             ? <small role="alert">{rangeError}</small>
-            : <small>Leave both blank for short labels. Set both to the same number for an exact length.</small>)}
+            : <small>Default if unset is 1-4 words</small>)}
           {items && amount > limit && <small role="alert">Room for {limit} more items.</small>}
           <label className="field">
             <span>Prompt (optional)</span>
             <textarea rows={2} maxLength={1000} value={prompt} onChange={event => setPrompt(event.target.value)}
               placeholder="Leave blank for a surprise" />
           </label>
-          {(!items || props.title !== undefined) && (
+          {canGuide && (
             <label className="ai-guidance">
-              <input type="checkbox" checked={guided && Boolean(guidance)} disabled={!guidance}
+              <input type="checkbox" checked={guided}
                 onChange={event => setGuided(event.target.checked)} />
-              {items ? "Use my list title" : guidance ? `Use my ${options.length} items` : "Add at least 5 items to use them as guidance"}
+              {items ? "Use my list title" : `Use my ${options.length} items`}
             </label>
           )}
-          <small>OpenAI receives your prompt and any guidance you select.</small>
           <button type="button" className="ghost-button" disabled={loading || props.disabled || (items && (Boolean(rangeError) || !Number.isInteger(amount) || amount < 1 || amount > limit))}
             onClick={generate}>
             {loading ? "Generating…" : preview ? "Try again" : "Generate"}

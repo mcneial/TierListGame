@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
+import { ZodError } from "zod";
 import type { Server as HttpServer } from "node:http";
 import { Server as SocketIOServer } from "socket.io";
 import { createHostAuthToken, getHostAuthCookieName, verifyHostAuthToken } from "./auth.js";
@@ -331,8 +332,9 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
       return;
     }
 
-    if (error instanceof Error && "issues" in error) {
-      response.status(400).json({ error: "Validation failed.", details: error });
+    if (error instanceof ZodError) {
+      const messages = new Set(error.issues.map(issue => issue.message));
+      response.status(400).json({ error: [...messages].join(" "), details: error });
       return;
     }
 

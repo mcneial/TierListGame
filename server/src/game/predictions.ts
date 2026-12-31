@@ -4,7 +4,7 @@ import type { AnswerKeyScore, Player, Prediction, PredictorScore, Room, RoundSta
 
 export function createPredictions(room: Room, round: RoundState) {
   const { players, predictionsPerList } = room;
-  // Use the same count on every list, even when the shortest list has just two items.
+  // Use the same prediction count on every list.
   const lists = Object.values(round.authoredListsByPlayerId);
   const count = Math.min(predictionsPerList, ...lists.map(list => {
     const targetCount = Object.keys(round.answersByAuthorId[list.authorId]).length;

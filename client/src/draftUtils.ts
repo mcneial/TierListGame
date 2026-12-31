@@ -30,6 +30,23 @@ export function normalizeDraft(draft: TierListDraftPayload): TierListDraftPayloa
   return { title: draft.title.trim(), tiers, options, placements };
 }
 
+export function getSubmissionIssues(list: TierListDraftPayload, requiresRanking: boolean): string[] {
+  const issues: string[] = [];
+  if (!list.title) issues.push("Enter a title for your tier list.");
+  if (list.tiers.length < 2) issues.push("Name at least 2 tiers.");
+  if (new Set(list.tiers.map(tier => tier.toLowerCase())).size !== list.tiers.length) {
+    issues.push("Give each tier a different name.");
+  }
+  if (list.options.length < 5) {
+    issues.push(`Enter at least 5 options. You have ${list.options.length}.`);
+  }
+  if (requiresRanking && list.tiers.length >= 2) {
+    const remaining = list.placements.filter(tier => tier === null).length;
+    if (remaining) issues.push(`Place ${remaining} more ${remaining === 1 ? "option" : "options"} in a named tier.`);
+  }
+  return issues;
+}
+
 export function serializeDraftForAutosave(draft: TierListDraftPayload): TierListDraftPayload {
   const options = draft.options.map((option) => option.trim());
   return {

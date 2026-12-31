@@ -59,6 +59,85 @@ test("only autosaves local edits and keeps edits made during a save", async () =
   expect(JSON.parse(request.mock.calls[2][1].body).title).toBe("Second");
 });
 
+test("only named options can be ranked and clearing an option removes its selection and saved rank", async () => {
+  saveStoredSession(session);
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const second = await screen.findByLabelText("Option 2");
+  vi.useFakeTimers();
+  expect(screen.getByText("Enter options above to start ranking.")).toBeVisible();
+  expect(screen.queryByText(/Untitled option/)).not.toBeInTheDocument();
+  fireEvent.change(second, { target: { value: "Tea" } });
+  fireEvent.change(screen.getByLabelText("Option 4"), { target: { value: "Coffee" } });
+  expect(screen.getByText("0 of 2 ranked")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /2\. Tea Unranked/ }));
+  fireEvent.click(screen.getAllByRole("button", { name: "A" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "2. Tea" }));
+  fireEvent.change(second, { target: { value: "   " } });
+  expect(screen.queryByText("Close")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "A" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /2\./ })).not.toBeInTheDocument();
+  expect(screen.getByText("0 of 1 ranked")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /4\. Coffee Unranked/ }));
+  fireEvent.click(screen.getAllByRole("button", { name: "F" })[0]);
+  fireEvent.change(second, { target: { value: "Tea" } });
+  expect(screen.getByRole("button", { name: /2\. Tea Unranked/ })).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(600));
+  expect(JSON.parse(request.mock.calls[1][1].body).placements).toEqual([null, null, null, 5, null, null]);
+});
+
+test("submit lists the missing fields and updates the feedback as each problem is fixed", async () => {
+  saveStoredSession(session);
+  const request = vi.fn().mockResolvedValueOnce(Response.json(snapshot));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const submit = await screen.findByRole("button", { name: "Submit Tier List" });
+  vi.useFakeTimers();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  fireEvent.click(submit);
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("Enter a title");
+  expect(alert).toHaveTextContent("Enter at least 5 options. You have 0.");
+  fireEvent.change(screen.getByLabelText("Tier list title"), { target: { value: "Fruit" } });
+  fireEvent.change(screen.getByLabelText("Tier 2"), { target: { value: " s " } });
+  fireEvent.change(screen.getByLabelText("Option 1"), { target: { value: " Pear " } });
+  expect(alert).not.toHaveTextContent("Enter a title");
+  expect(alert).toHaveTextContent("Give each tier a different name.");
+  expect(alert).toHaveTextContent("You have 1.");
+  expect(alert).toHaveTextContent("Place 1 more option");
+  fireEvent.change(screen.getByLabelText("Tier 2"), { target: { value: "A" } });
+  fireEvent.click(screen.getByRole("button", { name: /Pear Unranked/ }));
+  fireEvent.click(screen.getAllByRole("button", { name: "S" })[0]);
+  expect(within(alert).getAllByRole("listitem")).toHaveLength(1);
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+test("removes the sixth option, keeps six tiers and stops at five options", async () => {
+  saveStoredSession(session);
+  const draft = {
+    ...createDefaultDraft(), title: "Fruit", options: ["Apple", "Pear", "Plum", "Lime", "Fig", "Peach"],
+    placements: [0, 1, 2, 3, 5, 4]
+  };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...snapshot, view: { ...snapshot.view, draft } }))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const option = await screen.findByLabelText("Option 6");
+  vi.useFakeTimers();
+  fireEvent.click(within(option.parentElement!).getByRole("button", { name: "Remove" }));
+  expect(screen.queryByLabelText("Option 6")).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "All 5 ranked" })).toBeVisible();
+  expect(within(screen.getByLabelText("Option 5").parentElement!).getByRole("button", { name: "Remove" })).toBeDisabled();
+  await act(() => vi.advanceTimersByTimeAsync(600));
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({
+    title: draft.title, tiers: draft.tiers, options: draft.options.slice(0, 5), placements: [0, 1, 2, 3, 5]
+  });
+});
+
 describe("App landing flow", () => {
   test("moves to the host password step", async () => {
     window.localStorage.clear();
@@ -147,6 +226,30 @@ test("lets players paste concepts and shows the locked draw after everyone is re
   expect(request.mock.calls[1][0]).toBe(`/api/rooms/${session.roomCode}/concepts`);
 });
 
+test("offers AI generation without guidance for a blank title and fewer than five filled options", async () => {
+  saveStoredSession(session);
+  const draft = { ...createDefaultDraft(), title: "  ", options: ["Dog", "Cat", "Rat", "Goose", "  ", ""] };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...snapshot, aiEnabled: true, view: { ...snapshot.view, draft } }))
+    .mockResolvedValueOnce(Response.json({ suggestions: ["Travel buddies"] }))
+    .mockResolvedValueOnce(Response.json({ suggestions: ["Duck"] }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Create a title for me" }));
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+  expect(await screen.findByDisplayValue("Travel buddies")).toBeVisible();
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ kind: "title", prompt: "" });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Create options for me" }));
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByText("Default if unset is 1-4 words")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+  expect(await screen.findByDisplayValue("Duck")).toBeVisible();
+  expect(JSON.parse(request.mock.calls[2][1].body)).toEqual({ kind: "items", prompt: "", count: 5 });
+});
+
 test("previews guided items before filling blanks and unlocks title guidance at five items", async () => {
   saveStoredSession(session);
   const draft = { ...createDefaultDraft(), title: "Pets", options: ["Dog", "", "Cat", "Rat", "", ""], placements: [1, null, 2, null, null, null] };
@@ -161,7 +264,7 @@ test("previews guided items before filling blanks and unlocks title guidance at 
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   fireEvent.click(titleButton);
   expect(screen.getByRole("dialog", { name: "Create a title for me" })).toBeVisible();
-  expect(screen.getByRole("checkbox", { name: /at least 5/ })).toBeDisabled();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   fireEvent.click(optionsButton);
   expect(screen.getByRole("dialog", { name: "Create options for me" })).toBeVisible();

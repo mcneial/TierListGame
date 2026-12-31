@@ -4,8 +4,8 @@ import { InMemoryGameStore } from "./store.js";
 const key = {
   title: "Snacks",
   tiers: ["Love", "Like", "Okay", "Pass"],
-  options: ["Chips", "Apples", "Carrots", "Pears"],
-  placements: [0, 1, 2, 3]
+  options: ["Chips", "Apples", "Carrots", "Pears", "Nuts"],
+  placements: [0, 1, 2, 3, 0]
 };
 
 function lobby(secondsPerList = 0) {
@@ -118,7 +118,7 @@ describe("Answer Key", () => {
     expect(() => create(1)).toThrow();
     create(2);
     expect(session(2).view).toEqual({ kind: "answerKeyWaiting" });
-    expect(session(1).view).toMatchObject({ kind: "authoring", draft: { ...key, placements: [null, null, null, null] } });
+    expect(session(1).view).toMatchObject({ kind: "authoring", draft: { ...key, placements: key.options.map(() => null) } });
     expect(() => create(2)).toThrow();
     for (const change of [{ title: "Changed" }, { tiers: [...key.tiers].reverse() }, { options: [...key.options].reverse() }]) {
       expect(() => store.saveOwnList(code, tokens[1], { ...key, ...change }, false)).toThrow(/creator/);
@@ -131,16 +131,16 @@ describe("Answer Key", () => {
     expect(session(2).view).toMatchObject({
       kind: "peerAnswering",
       currentList: { options: key.options, tiers: key.tiers, title: key.title },
-      answer: { placements: [null, null, null, null] }
+      answer: { placements: key.options.map(() => null) }
     });
     expect(JSON.stringify(session(2))).not.toContain(JSON.stringify(key.placements));
     expect(() => guess(1, key.placements)).toThrow();
-    expect(() => guess(2, [null, 1, 2, 3])).toThrow();
+    expect(() => guess(2, [null, 1, 2, 3, 0])).toThrow();
     guess(2, key.placements);
     expect(session(2).view).toMatchObject({ waiting: true });
     expect(session(0).view.kind).toBe("peerAnswering");
-    guess(0, [3, 2, 1, 0]);
-    guess(3, [0, 0, 0, 0]);
+    guess(0, [3, 2, 1, 0, 3]);
+    guess(3, [0, 0, 0, 0, 0]);
     expect(session().view).toMatchObject({ kind: "answerKeyResults", key: key.placements });
   });
 
@@ -157,20 +157,20 @@ describe("Answer Key", () => {
     vi.setSystemTime(1050);
     guess(0, key.placements, false);
     vi.setSystemTime(1500);
-    guess(3, [1, 0, 2, 3]);
+    guess(3, [1, 0, 2, 3, 0]);
     vi.setSystemTime(1700);
     guess(3, key.placements);
-    guess(0, [2, 1, 2, 3]);
-    guess(2, [3, 3, 0, 0]);
+    guess(0, [2, 1, 2, 3, 0]);
+    guess(2, [3, 3, 0, 0, 3]);
     expect(room.phase).toBe("review");
     const { view } = session();
     if (view.kind !== "answerKeyResults") throw new Error("Expected Answer Key review");
     expect(view.standings.map(result => result.username)).toEqual(["Guest", "Host", "Creator"]);
-    expect(view.standings[0]).toMatchObject({ elapsedMs: 500, exact: 2 });
-    expect(view.standings[1]).toMatchObject({ elapsedMs: 700, exact: 3 });
-    expect(view.standings[0].score).toBeCloseTo(83.33333);
+    expect(view.standings[0]).toMatchObject({ elapsedMs: 500, exact: 3 });
+    expect(view.standings[1]).toMatchObject({ elapsedMs: 700, exact: 4 });
+    expect(view.standings[0].score).toBeCloseTo(86.66667);
     expect(view.standings[1].score).toBe(view.standings[0].score);
-    expect(view.standings[2].score).toBeCloseTo(16.66667);
+    expect(view.standings[2].score).toBeCloseTo(13.33333);
     expect(view.standings[2].points[0]).toBe(0);
     expect(() => store.saveReviewAnswer(code, tokens[1], {
       reviewId: room.round!.reviewId, placements: key.placements, starRating: null
@@ -191,9 +191,9 @@ describe("Answer Key", () => {
     store.saveOwnList(code, tokens[1], key, true);
     const phaseId = room.round!.phaseId;
     if (seconds) expect(session(1).room.timer?.active).toHaveLength(3);
-    guess(0, [null, 2, 1, 3], false);
+    guess(0, [null, 2, 1, 3, 0], false);
     guess(2, key.placements, false);
-    guess(3, [3, 3, 3, 3]);
+    guess(3, [3, 3, 3, 3, 3]);
     expect(() => store.controlTimer(code, tokens[2], phaseId, "end")).toThrow();
     expect(() => store.controlTimer(code, tokens[0], "stale", "end")).toThrow();
     store.controlTimer(code, tokens[0], phaseId, "end");

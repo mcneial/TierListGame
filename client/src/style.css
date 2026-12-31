@@ -233,6 +233,13 @@ select:focus-visible {
   border: 1px solid rgba(255, 91, 91, 0.22);
 }
 
+.list-submit { scroll-margin-block: 16px; }
+
+.submission-issues ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
 .fixed-error {
   position: sticky;
   bottom: 16px;

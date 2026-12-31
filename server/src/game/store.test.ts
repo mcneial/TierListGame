@@ -28,13 +28,21 @@ describe("InMemoryGameStore", () => {
     expect(result.room.code).toMatch(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}$/);
   });
 
+  test("requires five options on submission even when the author uses only two tiers", () => {
+    const { store, host } = createStartedRoom();
+    const list = {
+      title: "Fruit", tiers: ["Yes", "No"], options: ["Apple", "Pear", "Peach", "Fig"], placements: [0, 1, 1, 0]
+    };
+    expect(() => store.saveOwnList(host.room.code, host.playerToken!, list, true)).toThrow(/at least 5 options/);
+  });
+
   test("moves from authoring to peer answering once all self lists are submitted", () => {
     const { store, host, second, third } = createStartedRoom();
     const payload = {
       title: "Snacks",
       tiers: ["S", "A", "B"],
-      options: ["Chips", "Pretzels", "Popcorn"],
-      placements: [0, 1, 2]
+      options: ["Chips", "Pretzels", "Popcorn", "Nuts", "Crackers"],
+      placements: [0, 1, 2, 0, 1]
     };
 
     store.saveOwnList(host.room.code, host.playerToken!, payload, true);
@@ -52,13 +60,15 @@ describe("InMemoryGameStore", () => {
       {
         title: "Half-finished list",
         tiers: ["S", "A", "B"],
-        options: ["One", "", ""],
-        placements: [0, null, null]
+        options: ["One", " ", ""],
+        placements: [0, 1, 2]
       },
       false
     );
 
-    expect(room.round?.draftsByPlayerId[room.hostPlayerId].title).toBe("Half-finished list");
+    expect(room.round?.draftsByPlayerId[room.hostPlayerId]).toMatchObject({
+      title: "Half-finished list", placements: [0, null, null]
+    });
     expect(room.phase).toBe("authoring");
   });
 
@@ -103,28 +113,28 @@ describe("InMemoryGameStore", () => {
     const code = host.room.code;
     const guest = store.joinRoom(code, "Guest");
     const tokens = [host.playerToken!, guest.playerToken!];
-    const list = { title: "Fruit", tiers: ["Yes", "No"], options: ["Apple", "Pear"], placements: [0, 1] };
+    const list = { title: "Fruit", tiers: ["Yes", "No"], options: ["Apple", "Pear", "Plum", "Fig", "Lime"], placements: [0, 1, 1, 0, 0] };
     store.startGame(code, tokens[0]);
     for (const token of tokens) {
       store.saveOwnList(code, token, list, true);
     }
     for (const [index, token] of tokens.entries()) {
-      store.savePeerAnswer(code, token, host.room.players[1 - index].id, { placements: [1, 0], starRating: 4 }, true);
+      store.savePeerAnswer(code, token, host.room.players[1 - index].id, { placements: [1, 0, 0, 1, 1], starRating: 4 }, true);
     }
 
     for (const [index, token] of tokens.entries()) {
       const items = new Set<string>();
-      for (let turn = 0; turn < Math.min(count, 2); turn++) {
+      for (let turn = 0; turn < count; turn++) {
         const { view } = store.getSession(code, token);
         if (view.kind !== "predictions" || !view.prompt) {
           throw new Error("Expected a prediction");
         }
         expect(view.prompt.target).toBe(host.room.players[1 - index].username);
-        expect(view.total).toBe(Math.min(count, 2));
+        expect(view.total).toBe(count);
         items.add(view.prompt.item);
-        store.submitPrediction(code, token, view.prompt.id, list.options.indexOf(view.prompt.item));
+        store.submitPrediction(code, token, view.prompt.id, list.placements[list.options.indexOf(view.prompt.item)]);
       }
-      expect(items.size).toBe(Math.min(count, 2));
+      expect(items.size).toBe(count);
     }
 
     for (const token of tokens) {
@@ -132,7 +142,7 @@ describe("InMemoryGameStore", () => {
       if (view.kind !== "review") {
         throw new Error("Expected review");
       }
-      store.saveReviewAnswer(code, token, { reviewId: view.reviewId, placements: [1, 0], starRating: null });
+      store.saveReviewAnswer(code, token, { reviewId: view.reviewId, placements: [1, 0, 0, 1, 1], starRating: null });
       store.advanceReview(code, tokens[0]);
     }
     const { view } = store.getSession(code, tokens[0]);
@@ -142,7 +152,7 @@ describe("InMemoryGameStore", () => {
     // The two boards now match only because both authors changed their answers during review.
     expect(view.awards.soulmates).toEqual([]);
     expect(view.awards.bestPredictors).toHaveLength(count ? 2 : 0);
-    expect(view.predictions).toHaveLength(Math.min(count, 2));
+    expect(view.predictions).toHaveLength(count);
     expect(view.predictionScore?.score ?? null).toBe(count ? 100 : null);
     expect(view.predictions.every(result => result.actual === result.guess)).toBe(true);
   });
@@ -152,8 +162,8 @@ describe("InMemoryGameStore", () => {
     const payload = {
       title: "Snacks",
       tiers: ["S", "A", "B"],
-      options: ["Chips", "Pretzels", "Popcorn"],
-      placements: [0, 1, 2]
+      options: ["Chips", "Pretzels", "Popcorn", "Nuts", "Crackers"],
+      placements: [0, 1, 2, 0, 1]
     };
 
     store.saveOwnList(host.room.code, host.playerToken!, payload, true);
@@ -161,12 +171,12 @@ describe("InMemoryGameStore", () => {
     store.saveOwnList(host.room.code, third.playerToken!, { ...payload, title: "Games" }, true);
 
     for (const [playerToken, authorId, placements, stars] of [
-      [host.playerToken!, second.room.players[1].id, [0, 1, 2], 4],
-      [host.playerToken!, third.room.players[2].id, [0, 1, 2], 5],
-      [second.playerToken!, host.room.players[0].id, [0, 1, 2], 3],
-      [second.playerToken!, third.room.players[2].id, [0, 1, 2], 5],
-      [third.playerToken!, host.room.players[0].id, [0, 1, 2], 5],
-      [third.playerToken!, second.room.players[1].id, [0, 1, 2], 4]
+      [host.playerToken!, second.room.players[1].id, [0, 1, 2, 0, 1], 4],
+      [host.playerToken!, third.room.players[2].id, [0, 1, 2, 0, 1], 5],
+      [second.playerToken!, host.room.players[0].id, [0, 1, 2, 0, 1], 3],
+      [second.playerToken!, third.room.players[2].id, [0, 1, 2, 0, 1], 5],
+      [third.playerToken!, host.room.players[0].id, [0, 1, 2, 0, 1], 5],
+      [third.playerToken!, second.room.players[1].id, [0, 1, 2, 0, 1], 4]
     ] as const) {
       store.savePeerAnswer(host.room.code, playerToken, authorId, { placements, starRating: stars }, true);
     }
@@ -190,7 +200,7 @@ describe("InMemoryGameStore", () => {
         authors.add(prompt.author);
         expect(() => store.submitPrediction(host.room.code, token, prompt.id, 3)).toThrow();
         expect(() => store.submitPrediction(host.room.code, players[(index + 1) % 3].playerToken!, prompt.id, 0)).toThrow();
-        const answer = payload.options.indexOf(prompt.item);
+        const answer = payload.placements[payload.options.indexOf(prompt.item)];
         store.submitPrediction(host.room.code, token, prompt.id, index === 0 ? answer : (answer + 1) % 3);
         expect(() => store.submitPrediction(host.room.code, token, prompt.id, 0)).toThrow();
       }
@@ -211,17 +221,17 @@ describe("InMemoryGameStore", () => {
 
       store.saveReviewAnswer(host.room.code, host.playerToken!, {
         reviewId: currentSession.view.reviewId,
-        placements: [0, 1, 2],
+        placements: [0, 1, 2, 0, 1],
         starRating: host.room.players[0].id === currentAuthorId ? null : 4
       });
       store.saveReviewAnswer(host.room.code, second.playerToken!, {
         reviewId: currentSession.view.reviewId,
-        placements: [0, 1, 2],
+        placements: [0, 1, 2, 0, 1],
         starRating: second.room.players[1].id === currentAuthorId ? null : 4
       });
       store.saveReviewAnswer(host.room.code, third.playerToken!, {
         reviewId: currentSession.view.reviewId,
-        placements: [0, 1, 2],
+        placements: [0, 1, 2, 0, 1],
         starRating: third.room.players[2].id === currentAuthorId ? null : 5
       });
       store.advanceReview(host.room.code, host.playerToken!);
@@ -229,7 +239,7 @@ describe("InMemoryGameStore", () => {
         const reviewId = currentSession.view.reviewId;
         expect(() => store.saveReviewAnswer(host.room.code, host.playerToken!, {
           reviewId,
-          placements: [2, 2, 2],
+          placements: [2, 2, 2, 2, 2],
           starRating: 1
         })).toThrow("Review has moved on");
       }
@@ -257,7 +267,7 @@ describe("phase timers", () => {
     const tokens = [host.playerToken!, guest.playerToken!, other.playerToken!];
     const room = store.startGame(code, tokens[0]);
     const timer = (index = 0) => store.getSession(code, tokens[index]).room.timer!;
-    const list = { title: "Fruit", tiers: ["Top", "Bottom"], options: ["Apple", "Pear"], placements: [0, 1] };
+    const list = { title: "Fruit", tiers: ["Top", "Bottom"], options: ["Apple", "Pear", "Plum", "Fig", "Lime"], placements: [0, 1, 1, 0, 0] };
     return { room, store, code, timer, tokens, list };
   }
 
@@ -280,7 +290,7 @@ describe("phase timers", () => {
       store.controlTimer(code, tokens[0], id, "extend");
       expect(timer(1).deadline).toBe(184_000);
       store.saveOwnList(code, tokens[0], list, false);
-      store.saveOwnList(code, tokens[1], { ...list, placements: [0, null] }, false);
+      store.saveOwnList(code, tokens[1], { ...list, placements: [0, null, 1, 0, 0] }, false);
       store.controlTimer(code, tokens[0], id, "end");
       expect(room.phase).toBe("peerAnswering");
       expect(timer().deadline).toBeNull();
@@ -307,7 +317,7 @@ describe("phase timers", () => {
         store.saveOwnList(code, token, list, true);
       }
       const id = timer().id;
-      const input = { placements: [1, 0], starRating: 4 };
+      const input = { placements: [1, 0, 0, 1, 1], starRating: 4 };
       const [host, second, third] = room.players;
       clock.mockReturnValue(110_000);
       store.savePeerAnswer(code, tokens[0], second.id, input, false);
@@ -349,9 +359,9 @@ describe("lobby settings", () => {
     const ids = room.players.map(player => player.id);
     const state = (i = 0) => store.getSession(code, tokens[i]);
     store.startGame(code, tokens[0]);
-    const list = { title: "Pets", tiers: ["Yes", "No"], options: ["Cat", "Dog"], placements: [0, 1] };
+    const list = { title: "Pets", tiers: ["Yes", "No"], options: ["Cat", "Dog", "Mouse", "Fish", "Rabbit"], placements: [0, 1, 1, 0, 0] };
     for (const token of tokens) store.saveOwnList(code, token, list, true);
-    tokens.forEach((token, i) => store.savePeerAnswer(code, token, ids[1 - i], { placements: [1, 0], starRating: 4 }, true));
+    tokens.forEach((token, i) => store.savePeerAnswer(code, token, ids[1 - i], { placements: [1, 0, 0, 1, 1], starRating: 4 }, true));
     for (let i = 0; i < tokens.length; i++) store.advanceReview(code, tokens[0]);
     expect(state().view.kind).toBe("awards");
     expect(() => store.playAgain(code, tokens[1])).toThrow();

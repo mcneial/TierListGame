@@ -6,6 +6,7 @@ export const MAX_USERNAME_LENGTH = 20;
 export const MAX_TIER_NAME_LENGTH = 64;
 export const MAX_TIER_LIST_TITLE_LENGTH = 80;
 export const MAX_OPTION_TEXT_LENGTH = 120;
+export const MIN_OPTIONS = 5;
 export const MAX_OPTIONS = 100;
 export const MIN_TIERS = 2;
 export const MAX_TIERS = 10;

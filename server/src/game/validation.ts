@@ -8,6 +8,7 @@ import {
   MAX_TIER_NAME_LENGTH,
   MAX_TIERS,
   MAX_USERNAME_LENGTH,
+  MIN_OPTIONS,
   MIN_ROOM_PLAYERS,
   MIN_TIERS
 } from "./types.js";
@@ -87,22 +88,17 @@ export const joinRoomSchema = z.object({
 export const tierListSchema = z
   .object({
     title: trimmedString(MAX_TIER_LIST_TITLE_LENGTH, "Tier list title"),
-    tiers: z.array(trimmedString(MAX_TIER_NAME_LENGTH, "Tier name")).min(MIN_TIERS).max(MAX_TIERS),
+    tiers: z.array(trimmedString(MAX_TIER_NAME_LENGTH, "Tier name"))
+      .min(MIN_TIERS, `Name at least ${MIN_TIERS} tiers.`)
+      .max(MAX_TIERS, `Use no more than ${MAX_TIERS} tiers.`),
     options: z
       .array(trimmedString(MAX_OPTION_TEXT_LENGTH, "Option"))
-      .min(1)
-      .max(MAX_OPTIONS),
-    placements: z.array(z.number().int().min(0).max(MAX_TIERS - 1).nullable())
+      .min(MIN_OPTIONS, `You need at least ${MIN_OPTIONS} options.`)
+      .max(MAX_OPTIONS, `Use no more than ${MAX_OPTIONS} options.`),
+    placements: z.array(z.number().int().min(0, "Choose a valid tier for each option.")
+      .max(MAX_TIERS - 1, "Choose a valid tier for each option.").nullable())
   })
   .superRefine((value, ctx) => {
-    if (value.options.length < value.tiers.length) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `You need at least ${value.tiers.length} options for ${value.tiers.length} tiers.`,
-        path: ["options"]
-      });
-    }
-
     if (value.placements.length !== value.options.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -145,12 +141,12 @@ export const answerSchema = z.object({
 export const reviewAnswerSchema = answerSchema.extend({ reviewId: z.string().uuid() });
 
 export function createInitialDraft() {
-  const tiers = [...DEFAULT_TIERS];
+  const options = ["", "", "", "", "", ""];
   return {
     title: "",
-    tiers,
-    options: ["", "", "", "", "", ""],
-    placements: Array(tiers.length).fill(null),
+    tiers: [...DEFAULT_TIERS],
+    options,
+    placements: options.map(() => null),
     submitted: false,
     updatedAt: Date.now()
   };

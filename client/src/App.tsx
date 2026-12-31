@@ -27,7 +27,7 @@ import {
   submitOwnDraft,
   submitPeerAnswer
 } from "./api";
-import { createDefaultDraft, ensurePlacementLength, normalizeDraft, serializeDraftForAutosave } from "./draftUtils";
+import { createDefaultDraft, ensurePlacementLength, getSubmissionIssues, normalizeDraft, serializeDraftForAutosave } from "./draftUtils";
 import { clearStoredSession, loadStoredSession, saveStoredSession } from "./storage";
 import type {
   RoomSettings,
@@ -141,6 +141,39 @@ function StarList({
   );
 }
 
+function SubmitTierList({ draft, requiresRanking, busy, onSubmit, label }: {
+  draft: TierListDraftPayload;
+  requiresRanking: boolean;
+  busy: boolean;
+  onSubmit: (list: TierListDraftPayload) => void;
+  label: string;
+}) {
+  const [attempted, setAttempted] = useState(false);
+  const submitArea = useRef<HTMLDivElement>(null);
+  const list = normalizeDraft(draft);
+  const issues = getSubmissionIssues(list, requiresRanking);
+  useEffect(() => {
+    if (attempted) submitArea.current?.scrollIntoView?.({ block: "nearest" });
+  }, [attempted]);
+
+  return (
+    <div className="stack list-submit" ref={submitArea}>
+      {attempted && issues.length > 0 && (
+        <div className="error-banner submission-issues" role="alert">
+          <strong>Before you submit</strong>
+          <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
+        </div>
+      )}
+      <button type="button" className="primary-button" disabled={busy} onClick={() => {
+        if (issues.length) setAttempted(true);
+        else onSubmit(list);
+      }}>
+        {label}
+      </button>
+    </div>
+  );
+}
+
 function TierBoardEditor({
   tiers,
   options,
@@ -167,14 +200,17 @@ function TierBoardEditor({
     ensurePlacementLength(placements, options.length).map(tier =>
       tier !== null && tier >= 0 && tier < tiers.length ? tier : null
     ), [placements, options.length, tiers.length]);
-  const rankedCount = safePlacements.filter(tier => tier !== null).length;
-  const allRanked = options.length > 0 && rankedCount === options.length;
+  // Keep the original row indices so gaps in a draft never shift rankings.
+  const namedOptions = options.map((text, index) => ({ text: text.trim(), index })).filter(option => option.text);
+  const rankedCount = namedOptions.filter(({ index }) => safePlacements[index] !== null).length;
+  const remaining = namedOptions.length - rankedCount;
+  const allRanked = remaining === 0;
 
   useEffect(() => {
-    if (selectedOptionIndex !== null && selectedOptionIndex >= options.length) {
+    if (selectedOptionIndex !== null && !options[selectedOptionIndex]?.trim()) {
       setSelectedOptionIndex(null);
     }
-  }, [options.length, selectedOptionIndex]);
+  }, [options, selectedOptionIndex]);
 
   useEffect(() => {
     setSelectedOptionIndex(null);
@@ -183,7 +219,7 @@ function TierBoardEditor({
   const selectedText = selectedOptionIndex !== null ? options[selectedOptionIndex] ?? "" : "";
 
   const assignOption = (index: number | null, tierIndex: number | null) => {
-    if (readOnly || index === null || !onChange) return;
+    if (readOnly || index === null || !options[index]?.trim() || !onChange) return;
     if (safePlacements[index] !== tierIndex) {
       onChange(moveOption(safePlacements, index, tierIndex));
     }
@@ -203,7 +239,9 @@ function TierBoardEditor({
             <p className="eyebrow">{eyebrowLabel ?? (selectedPlayerName ? `${selectedPlayerName}'s answer` : "Tier board")}</p>
             {!selectedPlayerName && <h3>{title}</h3>}
           </div>
-          {!readOnly && <p className="hint">Hold and drag any card, or tap a card then a tier.</p>}
+          {!readOnly && <p className="hint">{namedOptions.length
+            ? "Hold and drag any card, or tap a card then a tier."
+            : "Enter options above to start ranking."}</p>}
         </div>
       )}
 
@@ -220,11 +258,11 @@ function TierBoardEditor({
               {tier}
             </button>
             <div className="tier-options">
-              {options.map((option, optionIndex) => {
+              {namedOptions.map(({ text, index: optionIndex }) => {
                 if (safePlacements[optionIndex] !== tierIndex) {
                   return null;
                 }
-                const label = `${optionIndex + 1}. ${option.trim() || "Untitled"}`;
+                const label = `${optionIndex + 1}. ${text}`;
                 return readOnly ? (
                   <span className="option-chip" key={optionIndex}>{label}</span>
                 ) : (
@@ -245,16 +283,16 @@ function TierBoardEditor({
         ))}
       </div>
 
-      {!readOnly && (
+      {!readOnly && namedOptions.length > 0 && (
         <div className="option-bank">
           <div className="option-bank-header">
             <div className={`ranking-progress${allRanked ? " complete" : ""}`}>
               <h4 aria-live="polite" aria-atomic="true">
-                {allRanked ? `All ${rankedCount} ranked` : `${rankedCount} of ${options.length} ranked`}
-                {!allRanked && <span> · {options.length - rankedCount} left</span>}
+                {allRanked && rankedCount > 1 ? `All ${rankedCount} ranked` : `${rankedCount} of ${namedOptions.length} ranked`}
+                {!allRanked && <span> · {remaining} left</span>}
               </h4>
               <div className="ranking-track" aria-hidden="true">
-                <div style={{ width: `${100 * rankedCount / Math.max(1, options.length)}%` }} />
+                <div style={{ width: `${100 * rankedCount / namedOptions.length}%` }} />
               </div>
             </div>
             <button
@@ -268,7 +306,7 @@ function TierBoardEditor({
             </button>
           </div>
           <div className="option-grid">
-            {options.map((option, optionIndex) => {
+            {namedOptions.map(({ text, index: optionIndex }) => {
               const tier = safePlacements[optionIndex];
               const ranked = tier !== null;
               const tierName = ranked ? tiers[tier].trim() || `Tier ${tier + 1}` : "";
@@ -284,7 +322,7 @@ function TierBoardEditor({
                 >
                   <span className="drag-grip" aria-hidden="true" />
                   <span className="option-index">{optionIndex + 1}.</span>
-                  <span className="option-text">{option.trim() || "Untitled option"}</span>
+                  <span className="option-text">{text}</span>
                   <span className="option-tier">
                     <svg viewBox="0 0 18 18" aria-hidden="true">
                       <circle cx="9" cy="9" r="7.5" fill={ranked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" />
@@ -1149,12 +1187,14 @@ function AppContent() {
                                 value={option}
                                 maxLength={120}
                                 rows={2}
-                                onChange={(event) =>
+                                onChange={(event) => {
+                                  const text = event.currentTarget.value;
                                   updateAuthoringDraft((draft) => ({
                                     ...draft,
-                                    options: draft.options.map((entry, optionIndex) => (optionIndex === index ? event.target.value : entry))
-                                  }))
-                                }
+                                    options: draft.options.map((entry, optionIndex) => optionIndex === index ? text : entry),
+                                    placements: text.trim() ? draft.placements : moveOption(draft.placements, index, null)
+                                  }));
+                                }}
                               />
                               <button
                                 type="button"
@@ -1166,7 +1206,7 @@ function AppContent() {
                                     placements: draft.placements.filter((_, placementIndex) => placementIndex !== index)
                                   }))
                                 }
-                                disabled={authoringDraft.options.length <= authoringDraft.tiers.length}
+                                disabled={authoringDraft.options.length <= 5}
                               >
                                 Remove
                               </button>
@@ -1186,19 +1226,13 @@ function AppContent() {
                   onChange={(placements) => updateAuthoringDraft((draft) => ({ ...draft, placements }))}
                 />}
 
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() =>
-                    runRoomAction(
-                      () => submitOwnDraft(session, normalizeDraft(authoringDraft as TierListDraftPayload)),
-                      "tierlist:submitted"
-                    )
-                  }
-                  disabled={actionBusy}
-                >
-                  {roles ? creatingOnly ? "Send to judge" : "Lock in answer key" : "Submit Tier List"}
-                </button>
+                <SubmitTierList
+                  draft={authoringDraft}
+                  requiresRanking={!creatingOnly}
+                  busy={actionBusy}
+                  onSubmit={list => runRoomAction(() => submitOwnDraft(session, list), "tierlist:submitted")}
+                  label={roles ? creatingOnly ? "Send to judge" : "Lock in answer key" : "Submit Tier List"}
+                />
               </div>
             )}
           </section>
@@ -1380,7 +1414,7 @@ function AppContent() {
           onReturnToLobby={sessionData.currentPlayer.isHost ? confirmReturnToLobby : undefined} />
       )}
 
-      {error && <p className="error-banner fixed-error">{error}</p>}
+      {error && <p role="alert" className="error-banner fixed-error">{error}</p>}
     </main>
   );
 }
