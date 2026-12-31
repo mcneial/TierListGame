@@ -283,7 +283,7 @@ test("Answer Key compares submitted guesses and only shows the two mode awards",
   expect((await screen.findByText("Closest to the judge")).nextElementSibling).toHaveTextContent("Alex");
   expect(screen.getByText("Farthest off").nextElementSibling).toHaveTextContent("Host");
   expect(screen.getAllByRole("article", { name: /.+/ })).toHaveLength(2);
-  expect(screen.getByText("Play Again")).toBeEnabled();
+  expect(screen.getByText("Return to Lobby")).toBeEnabled();
 });
 
 test("Answer Key keeps a random judge selected when the host also randomizes the creator", async () => {
@@ -310,4 +310,53 @@ test("Answer Key keeps a random judge selected when the host also randomizes the
   expect(await screen.findByText(/different people/)).toBeInTheDocument();
   expect(creator).toHaveDisplayValue("Random");
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ judgeId: "random", creatorId: "random" });
+});
+
+test("the lobby keeps host edits during a join and blocks saving fewer seats than players", async () => {
+  saveStoredSession(session);
+  const players = ["Host", "Sam", "Lee"].map((username, i) => ({
+    id: i === 0 ? "host" : username, username, isHost: !i, connected: true
+  }));
+  const original = { gameMode: "classic", maxPlayers: 4, authoringSeconds: 0, secondsPerList: 0, predictionsPerList: 1 };
+  const changed = { ...original, gameMode: "chaos", maxPlayers: 5, authoringSeconds: 60 };
+  const lobby = (count: number, settings = original) => Response.json({
+    ...snapshot, view: { kind: "lobby" }, players: players.slice(0, count),
+    room: { ...snapshot.room, ...settings, phase: "lobby", canStart: true }
+  });
+  const request = vi.fn()
+    .mockResolvedValueOnce(lobby(2))
+    .mockResolvedValueOnce(lobby(3))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(lobby(3, changed));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  fireEvent.click(await screen.findByText("Edit settings"));
+  fireEvent.change(screen.getByLabelText("Maximum players"), { target: { value: "2" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Game mode" }), { target: { value: "chaos" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Creation timer" }), { target: { value: "60" } });
+  expect(screen.getByText("Save settings")).toBeEnabled();
+  const update = socketOn.mock.calls.find(([event]) => event === "room:state")![1];
+  await act(async () => { update(); });
+  expect(await screen.findByText("Lee")).toBeInTheDocument();
+  expect(screen.getByText("Save settings")).toBeDisabled();
+  expect(screen.queryByText("Start Game")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Maximum players"), { target: { value: "5" } });
+  fireEvent.click(screen.getByText("Save settings"));
+  expect(await screen.findByText("Chaos Mode", { selector: "h3" })).toBeInTheDocument();
+  expect(screen.getByText("Start Game")).toBeEnabled();
+  expect(request.mock.calls[2][0]).toBe("/api/rooms/ABCD/settings");
+  expect(JSON.parse(request.mock.calls[2][1].body)).toEqual(changed);
+});
+
+test("lobby guests see the current settings without host controls", async () => {
+  saveStoredSession(session);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({
+    ...snapshot, currentPlayer: { id: "guest", username: "Sam", isHost: false }, view: { kind: "lobby" },
+    room: { ...snapshot.room, phase: "lobby", gameMode: "classic", authoringSeconds: 90, secondsPerList: 45, predictionsPerList: 2 }
+  })));
+  render(<App />);
+  expect(await screen.findByText("Classic")).toBeInTheDocument();
+  expect(screen.getByText(/Answer timer per list · 45 sec/)).toBeInTheDocument();
+  expect(screen.queryByText("Edit settings")).not.toBeInTheDocument();
+  expect(screen.queryByText("Start Game")).not.toBeInTheDocument();
 });

@@ -337,3 +337,48 @@ describe("phase timers", () => {
     }
   });
 });
+
+describe("lobby settings", () => {
+  test("keeps players and room code across a completed round and switches modes without leaking roles or timers", () => {
+    const store = new InMemoryGameStore();
+    const { room, playerToken } = store.createRoom("Host", 4, 0);
+    const { code } = room;
+    const tokens = [playerToken!, store.joinRoom(code, "Guest").playerToken!];
+    const ids = room.players.map(player => player.id);
+    const state = (i = 0) => store.getSession(code, tokens[i]);
+    store.startGame(code, tokens[0]);
+    const list = { title: "Pets", tiers: ["Yes", "No"], options: ["Cat", "Dog"], placements: [0, 1] };
+    for (const token of tokens) store.saveOwnList(code, token, list, true);
+    tokens.forEach((token, i) => store.savePeerAnswer(code, token, ids[1 - i], { placements: [1, 0], starRating: 4 }, true));
+    for (let i = 0; i < tokens.length; i++) store.advanceReview(code, tokens[0]);
+    expect(state().view.kind).toBe("awards");
+    expect(() => store.playAgain(code, tokens[1])).toThrow();
+    store.playAgain(code, tokens[0]);
+    const settings = { maxPlayers: 3, predictionsPerList: 2, authoringSeconds: 60, secondsPerList: 30 };
+    store.updateRoomSettings(code, tokens[0], { ...settings, gameMode: "telephone" });
+    expect(state().room).toMatchObject({ gameMode: "telephone", canStart: false, authoringSeconds: 0, secondsPerList: 0, predictionsPerList: 0 });
+    tokens.push(store.joinRoom(code, "New").playerToken!);
+    expect(state().room.canStart).toBe(true);
+    expect(() => store.updateRoomSettings(code, tokens[0], { ...settings, gameMode: "classic", maxPlayers: 2 })).toThrow();
+    expect(state().room.gameMode).toBe("telephone");
+    store.updateRoomSettings(code, tokens[0], { ...settings, gameMode: "answerKey" });
+    expect(state().room).toMatchObject({ canStart: false, secondsPerList: 30, authoringSeconds: 0, predictionsPerList: 0 });
+    const roles = { judgeId: ids[1], creatorId: "random" };
+    store.setAnswerKeyRoles(code, tokens[0], roles);
+    store.updateRoomSettings(code, tokens[0], { ...settings, gameMode: "answerKey", secondsPerList: 45 });
+    expect(state(1).room.answerKey).toEqual(roles);
+    store.updateRoomSettings(code, tokens[0], { ...settings, gameMode: "chaos" });
+    expect(state(1).room.answerKey).toBeUndefined();
+    expect(state(1).room).toMatchObject({ ...settings, code, gameMode: "chaos", phase: "lobby" });
+    expect(state(0).currentPlayer.id).toBe(ids[0]);
+    expect(state(1).currentPlayer.id).toBe(ids[1]);
+    store.startGame(code, tokens[0]);
+    for (const [i, token] of tokens.entries()) {
+      const view = state(i).view;
+      if (view.kind !== "concepts") throw new Error("Expected new chaos round");
+      store.submitConcepts(code, token, view.phaseId, ["Dog", "Cat", "Fox", "Goat", "Bee"]);
+    }
+    expect(state().room.timer?.deadline).toBeGreaterThan(Date.now());
+    expect(state().view).toMatchObject({ kind: "authoring", draft: { title: "", submitted: false } });
+  });
+});

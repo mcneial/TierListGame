@@ -1,4 +1,5 @@
 import { AnswerKeyLobby, AnswerKeyResults, endGuessingMessage } from "./AnswerKey";
+import { durationLabel, MAX_ROOM_PLAYERS, RoomSettingsForm } from "./RoomSettingsForm";
 import { Suggestions } from "./Suggestions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
@@ -10,7 +11,8 @@ import {
   createRoom,
   getSession,
   joinRoom,
-  playAgain,
+  returnToLobby,
+  updateRoomSettings,
   saveOwnDraft,
   savePeerAnswer,
   saveReviewAnswer,
@@ -26,7 +28,7 @@ import {
 import { createDefaultDraft, ensurePlacementLength, normalizeDraft, serializeDraftForAutosave } from "./draftUtils";
 import { clearStoredSession, loadStoredSession, saveStoredSession } from "./storage";
 import type {
-  GameMode,
+  RoomSettings,
   PhaseTimer,
   PredictionPrompt,
   AnswerView,
@@ -36,13 +38,7 @@ import type {
   TierListDraftPayload
 } from "./types";
 
-const MAX_ROOM_PLAYERS = 20;
-
 type LandingMode = "landing" | "hostPassword" | "hostSetup" | "join";
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
 
 function scorePercent(score: number) {
   return `${Math.round(score * 100)}%`;
@@ -298,12 +294,7 @@ function AppContent() {
   const [error, setError] = useState<string | null>(null);
   const [hostPassword, setHostPassword] = useState("");
   const [hostUsername, setHostUsername] = useState("");
-  const [gameMode, setGameMode] = useState<GameMode>("classic");
-  const minimumPlayers = gameMode === "telephone" ? 3 : 2;
-  const [hostPlayerCount, setHostPlayerCount] = useState(6);
-  const [authoringSeconds, setAuthoringSeconds] = useState(0);
-  const [secondsPerList, setSecondsPerList] = useState(0);
-  const [predictionsPerList, setPredictionsPerList] = useState(1);
+  const [editingSettings, setEditingSettings] = useState(false);
   const [joinRoomCode, setJoinRoomCode] = useState("");
   const [joinUsername, setJoinUsername] = useState("");
   const [authoringDraft, setAuthoringDraft] = useState<AuthoringDraft>(createDefaultDraft());
@@ -558,11 +549,11 @@ function AppContent() {
     }
   };
 
-  const handleCreateRoom = async () => {
+  const handleCreateRoom = async (settings: RoomSettings) => {
     setActionBusy(true);
     setError(null);
     try {
-      const nextSession = await createRoom(hostUsername, hostPlayerCount, predictionsPerList, authoringSeconds, secondsPerList, gameMode);
+      const nextSession = await createRoom(hostUsername, settings);
       await persistNewSession(nextSession);
     } catch (caughtError) {
       setError(caughtError instanceof ApiError ? caughtError.message : "Could not create room.");
@@ -611,15 +602,16 @@ function AppContent() {
     setSession(null);
     setSessionData(null);
     setMode("landing");
+    setEditingSettings(false);
     setHostPassword("");
     setJoinRoomCode("");
     setJoinUsername("");
     setError(null);
   };
 
-  const confirmReplay = () => {
-    if (session && window.confirm("Start a new round with the currently connected players?")) {
-      void runRoomAction(() => playAgain(session), "round:advanced");
+  const confirmReturnToLobby = () => {
+    if (session && window.confirm("Return everyone to the lobby? This clears the results and keeps the same room code.")) {
+      void runRoomAction(() => returnToLobby(session), "round:advanced");
     }
   };
 
@@ -716,71 +708,7 @@ function AppContent() {
                     placeholder="Your display name"
                   />
                 </label>
-                <label className="field">
-                  <span>Maximum players</span>
-                  <input
-                    type="number"
-                    min={minimumPlayers}
-                    max={MAX_ROOM_PLAYERS}
-                    value={hostPlayerCount}
-                    onChange={(event) => setHostPlayerCount(clamp(Number(event.target.value), minimumPlayers, MAX_ROOM_PLAYERS))}
-                  />
-                </label>
-                <label className="field">
-                  <span>Game mode</span>
-                  <select value={gameMode} onChange={event => {
-                    const mode = event.target.value as GameMode;
-                    setGameMode(mode);
-                    if (mode === "telephone") setHostPlayerCount(count => Math.max(count, 3));
-                  }}>
-                    <option value="classic">Classic</option>
-                    <option value="chaos">Chaos Mode</option>
-                    <option value="telephone">Telephone</option>
-                    <option value="answerKey">Answer Key</option>
-                  </select>
-                  <small>
-                    {gameMode === "telephone"
-                      ? "3+ players. Write the items, rank someone else’s list blind, then give a third list a funny title."
-                      : gameMode === "chaos"
-                        ? "Everyone contributes at least 5 distinct ideas, then gets 5–10 random items to name and rank. The creation timer starts after the draw."
-                        : gameMode === "answerKey"
-                          ? "Pick a judge and an optional separate list creator in the lobby. Everyone else guesses the judge’s rankings."
-                          : "Each player writes and ranks their own list."}
-                  </small>
-                </label>
-                {gameMode === "answerKey" && (
-                  <>
-                    <TimerSetting label="Guessing timer" seconds={secondsPerList} onChange={setSecondsPerList} />
-                    <small>All guessers start together. At zero, play continues until everyone submits or the host ends guessing.</small>
-                  </>
-                )}
-                {gameMode !== "telephone" && gameMode !== "answerKey" && (
-                  <>
-                    <div className="timer-settings">
-                      <TimerSetting label="Creation timer" seconds={authoringSeconds} onChange={setAuthoringSeconds} />
-                      <TimerSetting label="Answer timer per list" seconds={secondsPerList} onChange={setSecondsPerList} />
-                    </div>
-                    <small>Each player gets a fresh countdown for each list they answer. At zero, play continues until everyone submits or the host ends the phase.</small>
-                    <label className="field">
-                      <span>Guesses per other player’s list</span>
-                      <select value={predictionsPerList} onChange={(event) => setPredictionsPerList(Number(event.target.value))}>
-                        <option value={0}>Off</option>
-                        {[1, 2, 3, 4, 5].map(count => (
-                          <option key={count} value={count}>{count} {count === 1 ? "guess" : "guesses"} per list</option>
-                        ))}
-                      </select>
-                      <small>Each guess covers one item. Short lists may reduce the count for everyone.</small>
-                    </label>
-                  </>
-                )}
-                <div className="row-actions">
-                  <button type="button" className="ghost-button" onClick={() => setMode("hostPassword")}>
-                    Back
-                  </button>
-                  <button type="button" className="primary-button" onClick={handleCreateRoom} disabled={actionBusy}>
-                    Create Room
-                  </button>
-                </div>
+                <RoomSettingsForm busy={actionBusy} onCancel={() => setMode("hostPassword")} onSave={handleCreateRoom} />
               </div>
             )}
 
@@ -918,49 +846,72 @@ function AppContent() {
             <h2>Share the room code</h2>
             <strong className="lobby-code">{sessionData.room.code}</strong>
           </div>
-          {chaos && (
-            <div className="chaos-info">
-              <h3>Chaos Mode</h3>
-              <p>Everyone adds at least 5 distinct ideas to a shared pool. You’ll get 5–10 random items to turn into a tier list.</p>
-            </div>
-          )}
-          {roles ? (
-            <AnswerKeyLobby roles={roles} players={sessionData.players} host={sessionData.currentPlayer.isHost}
-              busy={actionBusy} onChange={next => runRoomAction(() => setAnswerKeyRoles(session, next), "answerKey:roles")} />
-          ) : telephone ? (
-            <div className="chaos-info">
-              <h3>Telephone · 3+ players</h3>
-              <p>Write at least 5 items. Someone else ranks them blind, then a third player writes the title. Everyone gets a turn at each role.</p>
-            </div>
+          {editingSettings && sessionData.currentPlayer.isHost ? (
+            <RoomSettingsForm
+              initial={sessionData.room}
+              playerCount={sessionData.players.length}
+              busy={actionBusy}
+              onCancel={() => {
+                setEditingSettings(false);
+                setError(null);
+              }}
+              onSave={settings => runRoomAction(async () => {
+                await updateRoomSettings(session, settings);
+                setEditingSettings(false);
+              }, "room:settings")}
+            />
           ) : (
             <>
-              <p className="hint">
-                {sessionData.room.predictionsPerList === 0
-                  ? "Predictions are off for this room."
-                  : sessionData.players.length === 1
-                    ? `Predictions are on. Each player gets up to ${sessionData.room.predictionsPerList} per other player's list.`
-                    : `Guesses per player with this group: up to ${sessionData.room.predictionsPerList * (sessionData.players.length - 1)}.`}
-              </p>
-              <p className="hint">
-                Creation: {durationLabel(sessionData.room.authoringSeconds)} · Each peer list: {durationLabel(sessionData.room.secondsPerList)}
-              </p>
+              {roles ? (
+                <>
+                  <AnswerKeyLobby roles={roles} players={sessionData.players} host={sessionData.currentPlayer.isHost}
+                    busy={actionBusy} onChange={next => runRoomAction(() => setAnswerKeyRoles(session, next), "answerKey:roles")} />
+                  <p className="hint">Guessing timer · {durationLabel(sessionData.room.secondsPerList)}</p>
+                </>
+              ) : telephone ? (
+                <div className="chaos-info">
+                  <h3>Telephone · 3+ players</h3>
+                  <p>Write at least 5 items. Someone else ranks them blind, then a third player writes the title. Everyone gets a turn at each role.</p>
+                </div>
+              ) : (
+                <div className="chaos-info">
+                  <h3>{chaos ? "Chaos Mode" : "Classic"}</h3>
+                  <p>{chaos
+                    ? "Everyone adds at least 5 distinct ideas to a shared pool. You’ll get 5–10 random items to turn into a tier list."
+                    : "Create your own tier list, then rank everyone else’s lists."}</p>
+                  <p className="lobby-timers">
+                    <span>Creation timer · {durationLabel(sessionData.room.authoringSeconds)}</span>
+                    <span>Answer timer per list · {durationLabel(sessionData.room.secondsPerList)}</span>
+                  </p>
+                  <p>{sessionData.room.predictionsPerList === 0
+                    ? "Predictions are off for this room."
+                    : `Guesses per other player’s list · ${sessionData.room.predictionsPerList}`}
+                    {sessionData.room.predictionsPerList > 0 && sessionData.players.length > 1 &&
+                      ` (up to ${sessionData.room.predictionsPerList * (sessionData.players.length - 1)} total with this group)`}
+                  </p>
+                </div>
+              )}
+              {!sessionData.room.canStart && (
+                <p>{telephone && sessionData.players.length < 3
+                  ? "Telephone needs at least 3 players."
+                  : (roles ? onlineCount : sessionData.players.length) < 2 ? "Invite one more player to start."
+                  : roles && sessionData.currentPlayer.isHost ? "Choose a connected judge and list creator to start."
+                  : "Waiting for the host to start."}</p>
+              )}
+              {sessionData.currentPlayer.isHost && (
+                <div className="row-actions">
+                  {sessionData.room.canStart && (
+                    <button type="button" className="primary-button" disabled={actionBusy}
+                      onClick={() => runRoomAction(() => startGame(session), "game:start")}>
+                      Start Game
+                    </button>
+                  )}
+                  <button type="button" className="ghost-button" disabled={actionBusy} onClick={() => setEditingSettings(true)}>
+                    Edit settings
+                  </button>
+                </div>
+              )}
             </>
-          )}
-          {sessionData.room.canStart ? (
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => runRoomAction(() => startGame(session), "game:start")}
-              disabled={actionBusy}
-            >
-              Start Game
-            </button>
-          ) : (
-            <p>{telephone && sessionData.players.length < 3
-              ? "Telephone needs at least 3 players."
-              : (roles ? onlineCount : sessionData.players.length) < 2 ? "Invite one more player to start."
-              : roles && sessionData.currentPlayer.isHost ? "Choose a connected judge and list creator to start."
-              : "Waiting for the host to start."}</p>
           )}
         </section>
       )}
@@ -1030,7 +981,7 @@ function AppContent() {
           host={sessionData.room.canAdvanceReview}
           busy={actionBusy}
           onAdvance={() => runRoomAction(() => advanceReview(session, view.reviewId), "review:advanced")}
-          onReplay={confirmReplay}
+          onReturnToLobby={confirmReturnToLobby}
         />
       )}
 
@@ -1049,7 +1000,7 @@ function AppContent() {
           playerId={sessionData.currentPlayer.id} awards={sessionData.room.phase === "awards"}
           host={sessionData.currentPlayer.isHost} busy={actionBusy}
           onAdvance={() => runRoomAction(() => advanceReview(session), "review:advanced")}
-          onReplay={confirmReplay} />
+          onReturnToLobby={confirmReturnToLobby} />
       )}
 
       {phaseTimer && (
@@ -1476,10 +1427,10 @@ function AppContent() {
               <button
                 type="button"
                 className="primary-button"
-                onClick={confirmReplay}
+                onClick={confirmReturnToLobby}
                 disabled={actionBusy}
               >
-                Play Again
+                Return to Lobby
               </button>
             )}
           </section>
@@ -1599,12 +1550,12 @@ function TelephoneTurn({ view, playerCount, busy, onSave, onError, onSubmit }: {
   );
 }
 
-function TelephoneReview({ view, host, busy, onAdvance, onReplay }: {
+function TelephoneReview({ view, host, busy, onAdvance, onReturnToLobby }: {
   view: Extract<SessionResponse["view"], { kind: "telephoneReview" }>;
   host: boolean;
   busy: boolean;
   onAdvance: () => void;
-  onReplay: () => void;
+  onReturnToLobby: () => void;
 }) {
   const revealed = view.title !== null;
   const finished = revealed && view.reviewIndex + 1 === view.totalReviews;
@@ -1625,8 +1576,8 @@ function TelephoneReview({ view, host, busy, onAdvance, onReplay }: {
       <TierBoardEditor title="" hideHeader readOnly tiers={view.tiers} options={view.options} placements={view.placements} />
       {host ? (
         <button type="button" className="primary-button" disabled={busy}
-          onClick={finished ? onReplay : onAdvance}>
-          {finished ? "Play Again" : revealed ? "Next Tier List" : "Reveal title"}
+          onClick={finished ? onReturnToLobby : onAdvance}>
+          {finished ? "Return to Lobby" : revealed ? "Next Tier List" : "Reveal title"}
         </button>
       ) : (
         <p className="hint">{finished ? "All titles revealed!" : revealed
@@ -1635,13 +1586,6 @@ function TelephoneReview({ view, host, busy, onAdvance, onReplay }: {
       )}
     </section>
   );
-}
-
-function durationLabel(seconds: number) {
-  if (!seconds) {
-    return "Off";
-  }
-  return seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} sec`;
 }
 
 function ConceptRound({ aiSession, telephone, view, playerCount, busy, onReady }: {
@@ -1725,23 +1669,6 @@ function ConceptRound({ aiSession, telephone, view, playerCount, busy, onReady }
         </details>
       )}
     </section>
-  );
-}
-
-function TimerSetting({ label, seconds, onChange }: {
-  label: string;
-  seconds: number;
-  onChange: (seconds: number) => void;
-}) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <select value={seconds} onChange={event => onChange(Number(event.target.value))}>
-        {[0, 15, 30, 45, 60, 120, 180, 300, 600, 900, 1200, 1800, 3600].map(value => (
-          <option key={value} value={value}>{durationLabel(value)}</option>
-        ))}
-      </select>
-    </label>
   );
 }
 

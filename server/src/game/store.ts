@@ -6,7 +6,6 @@ import {
   DEFAULT_TIERS,
   MAX_OPTIONS,
   type GameMode,
-  MAX_ROOM_PLAYERS,
   MIN_ROOM_PLAYERS,
   ROOM_CODE_ALPHABET,
   type Answer,
@@ -20,7 +19,10 @@ import {
   type TelephoneList,
   type TierListInput
 } from "./types.js";
-import { telephoneSchema, type TelephoneInput, answerSchema, createInitialDraft, tierListDraftSchema, tierListSchema } from "./validation.js";
+import {
+  answerSchema, createInitialDraft, roomSettingsSchema, telephoneSchema, tierListDraftSchema, tierListSchema,
+  type RoomSettings, type TelephoneInput
+} from "./validation.js";
 
 interface TimerSettings {
   authoringSeconds: number;
@@ -37,6 +39,7 @@ export interface GameStore {
   subscribePlayer(code: string, playerToken: string, socketId: string): Room;
   disconnectSocket(socketId: string): Room | null;
   getSession(code: string, playerToken: string): SessionResponse;
+  updateRoomSettings(code: string, playerToken: string, input: RoomSettings): Room;
   setAnswerKeyRoles(code: string, playerToken: string, roles: AnswerKeyRoles): Room;
   startGame(code: string, playerToken: string): Room;
   saveOwnList(code: string, playerToken: string, draft: TierListInput, submit: boolean): Room;
@@ -111,6 +114,22 @@ function minimumPlayers(mode: GameMode) {
   return mode === "telephone" ? 3 : MIN_ROOM_PLAYERS;
 }
 
+function normalizeRoomSettings(input: RoomSettings, playerCount = 0): RoomSettings {
+  const settings = roomSettingsSchema.parse(input);
+  if (settings.maxPlayers < playerCount) {
+    throw createError(400, "ROOM_TOO_SMALL", `There are already ${playerCount} players in this room.`);
+  }
+  if (settings.maxPlayers < minimumPlayers(settings.gameMode)) {
+    throw createError(400, "INVALID_ROOM_SIZE", "Telephone needs at least three seats.");
+  }
+  if (settings.gameMode === "telephone" || settings.gameMode === "answerKey") {
+    settings.predictionsPerList = 0;
+    settings.authoringSeconds = 0;
+  }
+  if (settings.gameMode === "telephone") settings.secondsPerList = 0;
+  return settings;
+}
+
 function telephoneTurn(lists: TelephoneList[], phase: "ranking" | "titling", playerId: string) {
   return lists.find(list => (phase === "ranking" ? list.rankerId : list.titleWriterId) === playerId)!;
 }
@@ -161,23 +180,15 @@ export class InMemoryGameStore implements GameStore {
     timers: TimerSettings = { authoringSeconds: 0, secondsPerList: 0 },
     gameMode: GameMode = "classic"
   ): RoomMutationResult {
-    if (maxPlayers < minimumPlayers(gameMode) || maxPlayers > MAX_ROOM_PLAYERS) {
-      throw createError(400, "INVALID_ROOM_SIZE", "Room size is out of range.");
-    }
-
-    const telephone = gameMode === "telephone";
+    const settings = normalizeRoomSettings({ gameMode, maxPlayers, predictionsPerList, ...timers });
     const code = this.generateRoomCode();
     const hostId = randomUUID();
     const playerToken = randomUUID();
     const room: Room = {
       code,
       hostPlayerId: hostId,
-      maxPlayers,
-      gameMode,
+      ...settings,
       answerKey: gameMode === "answerKey" ? { judgeId: null, creatorId: null } : undefined,
-      predictionsPerList: telephone || gameMode === "answerKey" ? 0 : predictionsPerList,
-      authoringSeconds: telephone || gameMode === "answerKey" ? 0 : timers.authoringSeconds,
-      secondsPerList: telephone ? 0 : timers.secondsPerList,
       phase: "lobby",
       players: [
         {
@@ -294,6 +305,21 @@ export class InMemoryGameStore implements GameStore {
     const room = this.requirePlayerRoom(code, playerToken);
     const player = this.requirePlayer(room, playerToken);
     return serializeSession(room, player.id);
+  }
+
+  updateRoomSettings(code: string, playerToken: string, input: RoomSettings) {
+    const room = this.requireRoom(code);
+    this.assertHost(room, this.requirePlayer(room, playerToken).id);
+    if (room.phase !== "lobby") {
+      throw createError(409, "SETTINGS_LOCKED", "Room settings can only change in the lobby.");
+    }
+
+    const settings = normalizeRoomSettings(input, room.players.length);
+    if (settings.gameMode !== room.gameMode) {
+      room.answerKey = settings.gameMode === "answerKey" ? { judgeId: null, creatorId: null } : undefined;
+    }
+    Object.assign(room, settings);
+    return room;
   }
 
   setAnswerKeyRoles(code: string, playerToken: string, roles: AnswerKeyRoles) {
@@ -719,13 +745,13 @@ export class InMemoryGameStore implements GameStore {
     const telephoneFinished = room.phase === "review" && round?.telephone?.revealed &&
       round.currentReviewIndex === round.telephone.lists.length - 1;
     if (room.phase !== "awards" && !telephoneFinished) {
-      throw createError(400, "NOT_FINISHED", "Finish this round before playing again.");
+      throw createError(400, "NOT_FINISHED", "Finish this round before returning to the lobby.");
     }
 
     room.players = room.players.filter((candidate) => candidate.connected);
     const hostStillPresent = room.players.some((candidate) => candidate.id === room.hostPlayerId);
     if (!hostStillPresent) {
-      throw createError(400, "HOST_MISSING", "The host must still be connected to play again.");
+      throw createError(400, "HOST_MISSING", "The host must be connected to return to the lobby.");
     }
 
     room.phase = "lobby";

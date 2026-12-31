@@ -134,16 +134,19 @@ export interface PhaseTimer {
   active: { username: string; deadline: number }[];
 }
 
+export interface RoomSettings {
+  maxPlayers: number;
+  gameMode: GameMode;
+  predictionsPerList: number;
+  authoringSeconds: number;
+  secondsPerList: number;
+}
+
 export interface SessionResponse {
   aiEnabled?: boolean;
-  room: {
+  room: RoomSettings & {
     code: string;
-    maxPlayers: number;
-    gameMode: GameMode;
     answerKey?: AnswerKeyRoles;
-    predictionsPerList: number;
-    authoringSeconds: number;
-    secondsPerList: number;
     timer: PhaseTimer | null;
     phase: RoomPhase;
     canStart: boolean;

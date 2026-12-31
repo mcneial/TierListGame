@@ -73,7 +73,7 @@ function Award({ label, result }: { label: string; result: AnswerKeyScore }) {
   );
 }
 
-export function AnswerKeyResults({ view, judge, creator, playerId, awards, host, busy, onAdvance, onReplay }: {
+export function AnswerKeyResults({ view, judge, creator, playerId, awards, host, busy, onAdvance, onReturnToLobby }: {
   view: Extract<SessionResponse["view"], { kind: "answerKeyResults" }>;
   judge: string;
   creator: string;
@@ -82,7 +82,7 @@ export function AnswerKeyResults({ view, judge, creator, playerId, awards, host,
   host: boolean;
   busy: boolean;
   onAdvance: () => void;
-  onReplay: () => void;
+  onReturnToLobby: () => void;
 }) {
   const { standings, tiers, options, key } = view;
   const [selectedId, setSelectedId] = useState(playerId);
@@ -165,8 +165,8 @@ export function AnswerKeyResults({ view, judge, creator, playerId, awards, host,
         </>
       )}
       {host ? (
-        <button type="button" className="primary-button" disabled={busy} onClick={awards ? onReplay : onAdvance}>
-          {awards ? "Play Again" : "Show awards"}
+        <button type="button" className="primary-button" disabled={busy} onClick={awards ? onReturnToLobby : onAdvance}>
+          {awards ? "Return to Lobby" : "Show awards"}
         </button>
       ) : !awards && <p>Waiting for the host to show the awards.</p>}
     </section>

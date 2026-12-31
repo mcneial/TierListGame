@@ -1,4 +1,4 @@
-import type { AnswerKeyRoles, GameMode } from "./types";
+import type { AnswerKeyRoles, RoomSettings } from "./types";
 import type { AnswerView, SessionResponse, StoredSession, TierListDraftPayload } from "./types";
 
 export class ApiError extends Error {
@@ -42,18 +42,19 @@ export async function authorizeHost(password: string) {
   });
 }
 
-export async function createRoom(
-  username: string,
-  maxPlayers: number,
-  predictionsPerList = 1,
-  authoringSeconds = 0,
-  secondsPerList = 0,
-  gameMode: GameMode = "classic"
-) {
+export function createRoom(username: string, settings: RoomSettings) {
   return request<StoredSession>("/api/rooms", {
     method: "POST",
-    body: JSON.stringify({ username, maxPlayers, predictionsPerList, authoringSeconds, secondsPerList, gameMode })
+    body: JSON.stringify({ username, ...settings })
   });
+}
+
+export function updateRoomSettings(session: StoredSession, settings: RoomSettings) {
+  return request<{ ok: true }>(
+    `/api/rooms/${session.roomCode}/settings`,
+    { method: "PUT", body: JSON.stringify(settings) },
+    session.playerToken
+  );
 }
 
 export async function joinRoom(roomCode: string, username: string) {
@@ -190,7 +191,7 @@ export async function advanceReview(session: StoredSession, reviewId?: string) {
   );
 }
 
-export async function playAgain(session: StoredSession) {
+export async function returnToLobby(session: StoredSession) {
   return request<{ ok: true }>(
     `/api/rooms/${session.roomCode}/play-again`,
     { method: "POST" },

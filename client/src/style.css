@@ -1510,3 +1510,49 @@ button.option-chip {
 .end-guessing {
   margin-top: 16px;
 }
+
+.settings-form fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.settings-form legend {
+  font-weight: 700;
+  font-size: 1.2rem;
+  padding: 0 0 14px;
+}
+
+.settings-form small {
+  color: #d4cdc0;
+}
+
+.settings-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 10px;
+}
+
+.lobby-panel .settings-form {
+  width: min(100%, 700px);
+}
+
+.lobby-timers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+
+@media (max-width: 560px) {
+  .settings-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lobby-panel .row-actions button {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 10px;
+  }
+}

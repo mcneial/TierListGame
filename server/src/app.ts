@@ -140,6 +140,16 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
     }
   });
 
+  app.put("/api/rooms/:code/settings", (request, response, next) => {
+    try {
+      const room = store.updateRoomSettings(request.params.code, getPlayerToken(request), request.body);
+      notifyRoomUpdated(room.code, "room:settings");
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.put("/api/rooms/:code/answer-key/roles", (request, response, next) => {
     try {
       const roles = answerKeyRolesSchema.parse(request.body);

@@ -33,7 +33,7 @@ export const timerActionSchema = z.object({
   action: z.enum(["extend", "end"])
 });
 
-const timerSeconds = z.number().int().min(0).max(3600).default(0);
+const timerSeconds = z.number().int().min(0).max(3600);
 
 export const conceptsSchema = z.object({
   phaseId: z.string().uuid(),
@@ -58,17 +58,26 @@ export const answerKeyRolesSchema = z.object({
   creatorId: roleChoice
 });
 
-export const createRoomSchema = z.object({
-  gameMode: z.enum(["classic", "chaos", "telephone", "answerKey"]).default("classic"),
+export const roomSettingsSchema = z.object({
+  gameMode: z.enum(["classic", "chaos", "telephone", "answerKey"]),
   authoringSeconds: timerSeconds,
   secondsPerList: timerSeconds,
-  predictionsPerList: z.number().int().min(0).max(5).default(1),
-  username: trimmedString(MAX_USERNAME_LENGTH, "Username"),
+  predictionsPerList: z.number().int().min(0).max(5),
   maxPlayers: z
     .number()
     .int()
     .min(MIN_ROOM_PLAYERS, `Player count must be at least ${MIN_ROOM_PLAYERS}.`)
     .max(MAX_ROOM_PLAYERS, `Player count must be ${MAX_ROOM_PLAYERS} or fewer.`)
+});
+
+export type RoomSettings = z.infer<typeof roomSettingsSchema>;
+
+export const createRoomSchema = roomSettingsSchema.extend({
+  username: trimmedString(MAX_USERNAME_LENGTH, "Username"),
+  gameMode: roomSettingsSchema.shape.gameMode.default("classic"),
+  authoringSeconds: timerSeconds.default(0),
+  secondsPerList: timerSeconds.default(0),
+  predictionsPerList: roomSettingsSchema.shape.predictionsPerList.default(1)
 });
 
 export const joinRoomSchema = z.object({

@@ -192,3 +192,30 @@ test("Answer Key grants item and title suggestions only to the current creator",
   await suggest(body.playerToken, { kind: "title" }).expect(403);
   await suggest(guest.playerToken, { kind: "items", count: 3 }).expect(403);
 });
+
+test("lobby settings require the host, validate the whole update, and broadcast only successful changes", async () => {
+  const { app, setRoomUpdateListener } = createApp();
+  const agent = request.agent(app);
+  await agent.post("/api/host/authorize").send({ password: "letmein" }).expect(200);
+  const { body } = await agent.post("/api/rooms").send({ username: "Alex", maxPlayers: 4 }).expect(201);
+  const url = `/api/rooms/${body.roomCode}`;
+  const { body: guest } = await request(app).post(`${url}/join`).send({ username: "Sam" }).expect(201);
+  const change = (token: string, settings: object) => request(app).put(`${url}/settings`)
+    .set("x-player-token", token).send(settings);
+  const settings = { gameMode: "chaos", maxPlayers: 5, predictionsPerList: 3, authoringSeconds: 60, secondsPerList: 30 };
+  const notify = vi.fn();
+  setRoomUpdateListener(notify);
+  await change(guest.playerToken, settings).expect(403);
+  await change(body.playerToken, { gameMode: "classic" }).expect(400);
+  for (const invalid of [{ gameMode: "other" }, { maxPlayers: 21 }, { predictionsPerList: 6 },
+    { authoringSeconds: -1 }, { secondsPerList: 3601 }, { maxPlayers: 2, gameMode: "telephone" }]) {
+    await change(body.playerToken, { ...settings, ...invalid }).expect(400);
+  }
+  expect(notify).not.toHaveBeenCalled();
+  await change(body.playerToken, { ...settings, hostPlayerId: "other", phase: "review" }).expect(200);
+  expect(notify).toHaveBeenCalledExactlyOnceWith(body.roomCode, "room:settings");
+  const response = await request(app).get(`${url}/session`).set("x-player-token", guest.playerToken).expect(200);
+  expect(response.body.room).toMatchObject({ ...settings, code: body.roomCode, phase: "lobby" });
+  await agent.post(`${url}/start`).set("x-player-token", body.playerToken).expect(200);
+  await change(body.playerToken, { ...settings, gameMode: "classic" }).expect(409);
+});
