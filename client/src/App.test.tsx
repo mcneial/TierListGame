@@ -59,6 +59,17 @@ test("only autosaves local edits and keeps edits made during a save", async () =
   expect(JSON.parse(request.mock.calls[2][1].body).title).toBe("Second");
 });
 
+test("starts with five option fields and lets the author add a sixth", async () => {
+  saveStoredSession(session);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(snapshot)));
+  render(<App />);
+  const add = await screen.findByRole("button", { name: "Add option" });
+  expect(screen.getAllByLabelText(/^Option \d+$/)).toHaveLength(5);
+  expect(screen.getAllByLabelText(/^Tier \d+$/)).toHaveLength(6);
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Option 6")).toHaveValue("");
+});
+
 test("only named options can be ranked and clearing an option removes its selection and saved rank", async () => {
   saveStoredSession(session);
   const request = vi.fn()
@@ -86,7 +97,7 @@ test("only named options can be ranked and clearing an option removes its select
   fireEvent.change(second, { target: { value: "Tea" } });
   expect(screen.getByRole("button", { name: /2\. Tea Unranked/ })).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(600));
-  expect(JSON.parse(request.mock.calls[1][1].body).placements).toEqual([null, null, null, 5, null, null]);
+  expect(JSON.parse(request.mock.calls[1][1].body).placements).toEqual([null, null, null, 5, null]);
 });
 
 test("submit lists the missing fields and updates the feedback as each problem is fixed", async () => {
@@ -149,7 +160,7 @@ describe("App landing flow", () => {
   });
 });
 
-test("sends only the current prediction and shows the waiting state", async () => {
+test("includes the list title in the prediction question and sends only the current guess", async () => {
   saveStoredSession(session);
   const prompt = {
     id: "current", title: "Fruit", author: "Alex", target: "Sam",
@@ -162,7 +173,10 @@ test("sends only the current prediction and shows the waiting state", async () =
     .mockResolvedValueOnce(Response.json({ ...snapshot, view: { ...view, completed: 1, ready: 1, prompt: null } }));
   vi.stubGlobal("fetch", request);
   render(<App />);
-  expect(await screen.findByRole("heading", { name: /Sam.*Apple/ })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", {
+    name: "Where did Sam rank “Apple” on the “Fruit” tier list?"
+  })).toBeVisible();
+  expect(screen.getByText("List by Alex")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Middle" }));
   expect(await screen.findByText(/Review starts/)).toBeInTheDocument();
   expect(request.mock.calls[1][0]).toBe(`/api/rooms/${session.roomCode}/predictions`);
@@ -228,7 +242,7 @@ test("lets players paste concepts and shows the locked draw after everyone is re
 
 test("offers AI generation without guidance for a blank title and fewer than five filled options", async () => {
   saveStoredSession(session);
-  const draft = { ...createDefaultDraft(), title: "  ", options: ["Dog", "Cat", "Rat", "Goose", "  ", ""] };
+  const draft = { ...createDefaultDraft(), title: "  ", options: ["Dog", "Cat", "Rat", "Goose", "  "] };
   const request = vi.fn()
     .mockResolvedValueOnce(Response.json({ ...snapshot, aiEnabled: true, view: { ...snapshot.view, draft } }))
     .mockResolvedValueOnce(Response.json({ suggestions: ["Travel buddies"] }))

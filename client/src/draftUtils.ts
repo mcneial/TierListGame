@@ -1,11 +1,14 @@
 import type { AuthoringDraft, TierListDraftPayload } from "./types";
 
+export const MIN_OPTIONS = 5;
+
 export function createDefaultDraft(): AuthoringDraft {
+  const options = Array<string>(MIN_OPTIONS).fill("");
   return {
     title: "",
     tiers: ["S", "A", "B", "C", "D", "F"],
-    options: ["", "", "", "", "", ""],
-    placements: [null, null, null, null, null, null],
+    options,
+    placements: options.map(() => null),
     submitted: false,
     updatedAt: Date.now()
   };
@@ -37,8 +40,8 @@ export function getSubmissionIssues(list: TierListDraftPayload, requiresRanking:
   if (new Set(list.tiers.map(tier => tier.toLowerCase())).size !== list.tiers.length) {
     issues.push("Give each tier a different name.");
   }
-  if (list.options.length < 5) {
-    issues.push(`Enter at least 5 options. You have ${list.options.length}.`);
+  if (list.options.length < MIN_OPTIONS) {
+    issues.push(`Enter at least ${MIN_OPTIONS} options. You have ${list.options.length}.`);
   }
   if (requiresRanking && list.tiers.length >= 2) {
     const remaining = list.placements.filter(tier => tier === null).length;

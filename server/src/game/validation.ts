@@ -141,7 +141,7 @@ export const answerSchema = z.object({
 export const reviewAnswerSchema = answerSchema.extend({ reviewId: z.string().uuid() });
 
 export function createInitialDraft() {
-  const options = ["", "", "", "", "", ""];
+  const options = Array<string>(MIN_OPTIONS).fill("");
   return {
     title: "",
     tiers: [...DEFAULT_TIERS],

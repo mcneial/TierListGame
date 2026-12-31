@@ -28,6 +28,14 @@ describe("InMemoryGameStore", () => {
     expect(result.room.code).toMatch(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}$/);
   });
 
+  test("starts new lists with five blank options and matching placements", () => {
+    const { store, host } = createStartedRoom();
+    expect(store.getSession(host.room.code, host.playerToken!).view).toMatchObject({
+      kind: "authoring",
+      draft: { options: ["", "", "", "", ""], placements: [null, null, null, null, null] }
+    });
+  });
+
   test("requires five options on submission even when the author uses only two tiers", () => {
     const { store, host } = createStartedRoom();
     const list = {

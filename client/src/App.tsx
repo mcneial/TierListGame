@@ -27,7 +27,9 @@ import {
   submitOwnDraft,
   submitPeerAnswer
 } from "./api";
-import { createDefaultDraft, ensurePlacementLength, getSubmissionIssues, normalizeDraft, serializeDraftForAutosave } from "./draftUtils";
+import {
+  MIN_OPTIONS, createDefaultDraft, ensurePlacementLength, getSubmissionIssues, normalizeDraft, serializeDraftForAutosave
+} from "./draftUtils";
 import { clearStoredSession, loadStoredSession, saveStoredSession } from "./storage";
 import type {
   RoomSettings,
@@ -1206,7 +1208,7 @@ function AppContent() {
                                     placements: draft.placements.filter((_, placementIndex) => placementIndex !== index)
                                   }))
                                 }
-                                disabled={authoringDraft.options.length <= 5}
+                                disabled={authoringDraft.options.length <= MIN_OPTIONS}
                               >
                                 Remove
                               </button>
@@ -1690,8 +1692,10 @@ function PredictionQuestion({ prompt, busy, onPick }: {
 }) {
   return (
     <div className="stack">
-      <p className="hint">{prompt.author}’s list · {prompt.title}</p>
-      <h2 aria-live="polite">Where did {prompt.target} rank <span className="guess-item">“{prompt.item}”</span>?</h2>
+      <p className="hint">List by {prompt.author}</p>
+      <h2 aria-live="polite">
+        Where did {prompt.target} rank <span className="guess-item">“{prompt.item}”</span> on the “{prompt.title}” tier list?
+      </h2>
       <div className="prediction-tiers">
         {prompt.tiers.map((tier, index) => (
           <button
