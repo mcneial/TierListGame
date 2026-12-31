@@ -10,8 +10,8 @@ export const MAX_OPTIONS = 100;
 export const MIN_TIERS = 2;
 export const MAX_TIERS = 10;
 
-export type GameMode = "classic" | "chaos";
-export type RoomPhase = "lobby" | "concepts" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
+export type GameMode = "classic" | "chaos" | "telephone";
+export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface Player {
   id: string;
@@ -56,7 +56,18 @@ export interface Prediction extends PredictionPrompt {
   guess: number | null;
 }
 
+export interface TelephoneList {
+  itemWriterId: string;
+  rankerId: string;
+  titleWriterId: string;
+  placements: Array<number | null>;
+  ranked: boolean;
+  title: string;
+  titled: boolean;
+}
+
 export interface RoundState {
+  telephone?: { lists: TelephoneList[]; revealed: boolean };
   conceptsByPlayerId: Record<string, string[]>;
   phaseId: string;
   authoringDeadline: number | null;
@@ -150,6 +161,7 @@ export interface SerializedPlayerSummary {
   isHost: boolean;
   connected: boolean;
   ideasReady: boolean;
+  telephoneReady?: boolean;
   selfSubmitted: boolean;
   peerSubmittedCount: number;
   peerTotalCount: number;
@@ -209,6 +221,29 @@ export interface SessionResponse {
         readyCount: number;
         poolSize: number;
         ready: boolean;
+      }
+    | {
+        kind: "ranking" | "titling";
+        phaseId: string;
+        ready: boolean;
+        readyCount: number;
+        tiers: string[];
+        options: string[];
+        placements: Array<number | null>;
+        title: string;
+      }
+    | {
+        kind: "telephoneReview";
+        reviewId: string;
+        reviewIndex: number;
+        totalReviews: number;
+        tiers: string[];
+        options: string[];
+        placements: Array<number | null>;
+        itemWriter: string;
+        ranker: string;
+        titleWriter: string;
+        title: string | null;
       }
     | {
         kind: "authoring";

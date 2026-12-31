@@ -191,6 +191,16 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
     }
   });
 
+  app.post("/api/rooms/:code/telephone", (request, response, next) => {
+    try {
+      const room = store.saveTelephone(request.params.code, getPlayerToken(request), request.body);
+      if (request.body.submit) notifyRoomUpdated(room.code, "telephone:submitted");
+      response.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post("/api/rooms/:code/timer", (request, response, next) => {
     try {
       const { phaseId, action } = timerActionSchema.parse(request.body);
@@ -268,7 +278,7 @@ export function createApp(store: GameStore = new InMemoryGameStore()) {
 
   app.post("/api/rooms/:code/review/advance", (request, response, next) => {
     try {
-      const room = store.advanceReview(request.params.code, getPlayerToken(request));
+      const room = store.advanceReview(request.params.code, getPlayerToken(request), request.body?.reviewId);
       notifyRoomUpdated(room.code, "review:advanced");
       response.json({ ok: true });
     } catch (error) {

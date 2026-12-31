@@ -40,8 +40,19 @@ export const conceptsSchema = z.object({
   concepts: z.array(trimmedString(MAX_OPTION_TEXT_LENGTH, "Concept")).max(MAX_OPTIONS)
 });
 
+export const telephoneSchema = z.object({
+  phaseId: z.string().uuid(),
+  submit: z.boolean(),
+  draft: z.union([
+    z.object({ placements: z.array(z.number().int().min(0).max(DEFAULT_TIERS.length - 1).nullable()).max(MAX_OPTIONS) }).strict(),
+    z.object({ title: z.string().trim().max(MAX_TIER_LIST_TITLE_LENGTH) }).strict()
+  ])
+});
+
+export type TelephoneInput = z.infer<typeof telephoneSchema>;
+
 export const createRoomSchema = z.object({
-  gameMode: z.enum(["classic", "chaos"]).default("classic"),
+  gameMode: z.enum(["classic", "chaos", "telephone"]).default("classic"),
   authoringSeconds: timerSeconds,
   secondsPerList: timerSeconds,
   predictionsPerList: z.number().int().min(0).max(5).default(1),

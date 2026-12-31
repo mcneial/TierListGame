@@ -164,10 +164,20 @@ export async function saveReviewAnswer(session: StoredSession, reviewId: string,
   );
 }
 
-export async function advanceReview(session: StoredSession) {
+export type TelephoneDraft = { placements: Array<number | null> } | { title: string };
+
+export function saveTelephone(session: StoredSession, phaseId: string, draft: TelephoneDraft, submit: boolean) {
+  return request<{ ok: true }>(
+    `/api/rooms/${session.roomCode}/telephone`,
+    { method: "POST", body: JSON.stringify({ phaseId, draft, submit }) },
+    session.playerToken
+  );
+}
+
+export async function advanceReview(session: StoredSession, reviewId?: string) {
   return request<{ ok: true }>(
     `/api/rooms/${session.roomCode}/review/advance`,
-    { method: "POST" },
+    { method: "POST", body: reviewId ? JSON.stringify({ reviewId }) : undefined },
     session.playerToken
   );
 }

@@ -16,9 +16,10 @@ import {
   type Room,
   type RoomMutationResult,
   type SessionResponse,
+  type TelephoneList,
   type TierListInput
 } from "./types.js";
-import { answerSchema, createInitialDraft, tierListDraftSchema, tierListSchema } from "./validation.js";
+import { telephoneSchema, type TelephoneInput, answerSchema, createInitialDraft, tierListDraftSchema, tierListSchema } from "./validation.js";
 
 interface TimerSettings {
   authoringSeconds: number;
@@ -26,6 +27,7 @@ interface TimerSettings {
 }
 
 export interface GameStore {
+  saveTelephone(code: string, playerToken: string, input: TelephoneInput): Room;
   submitConcepts(code: string, playerToken: string, phaseId: string, concepts: string[]): Room;
   controlTimer(code: string, playerToken: string, phaseId: string, action: "extend" | "end"): Room;
   createRoom(hostUsername: string, maxPlayers: number, predictionsPerList?: number, timers?: TimerSettings, gameMode?: GameMode): RoomMutationResult;
@@ -39,7 +41,7 @@ export interface GameStore {
   savePeerAnswer(code: string, playerToken: string, authorId: string, input: AnswerInput, submit: boolean): Room;
   submitPrediction(code: string, playerToken: string, promptId: string, tier: number): Room;
   saveReviewAnswer(code: string, playerToken: string, input: AnswerInput & { reviewId: string }): Room;
-  advanceReview(code: string, playerToken: string): Room;
+  advanceReview(code: string, playerToken: string, reviewId?: string): Room;
   playAgain(code: string, playerToken: string): Room;
 }
 
@@ -77,7 +79,15 @@ function distinctConcepts(items: string[]) {
   return [...unique.values()];
 }
 
-const MIN_CHAOS_ITEMS = 5;
+function minimumPlayers(mode: GameMode) {
+  return mode === "telephone" ? 3 : MIN_ROOM_PLAYERS;
+}
+
+function telephoneTurn(lists: TelephoneList[], phase: "ranking" | "titling", playerId: string) {
+  return lists.find(list => (phase === "ranking" ? list.rankerId : list.titleWriterId) === playerId)!;
+}
+
+const MIN_CONCEPTS = 5;
 const MAX_CHAOS_ITEMS = 10;
 
 function normalizeUsername(username: string) {
@@ -123,10 +133,11 @@ export class InMemoryGameStore implements GameStore {
     timers: TimerSettings = { authoringSeconds: 0, secondsPerList: 0 },
     gameMode: GameMode = "classic"
   ): RoomMutationResult {
-    if (maxPlayers < MIN_ROOM_PLAYERS || maxPlayers > MAX_ROOM_PLAYERS) {
+    if (maxPlayers < minimumPlayers(gameMode) || maxPlayers > MAX_ROOM_PLAYERS) {
       throw createError(400, "INVALID_ROOM_SIZE", "Room size is out of range.");
     }
 
+    const telephone = gameMode === "telephone";
     const code = this.generateRoomCode();
     const hostId = randomUUID();
     const playerToken = randomUUID();
@@ -135,9 +146,9 @@ export class InMemoryGameStore implements GameStore {
       hostPlayerId: hostId,
       maxPlayers,
       gameMode,
-      predictionsPerList,
-      authoringSeconds: timers.authoringSeconds,
-      secondsPerList: timers.secondsPerList,
+      predictionsPerList: telephone ? 0 : predictionsPerList,
+      authoringSeconds: telephone ? 0 : timers.authoringSeconds,
+      secondsPerList: telephone ? 0 : timers.secondsPerList,
       phase: "lobby",
       players: [
         {
@@ -265,11 +276,13 @@ export class InMemoryGameStore implements GameStore {
       throw createError(400, "ROOM_ALREADY_STARTED", "The game has already started.");
     }
 
-    if (room.players.length < MIN_ROOM_PLAYERS) {
-      throw createError(400, "NOT_ENOUGH_PLAYERS", "You need at least two players to start.");
+    if (room.players.length < minimumPlayers(room.gameMode)) {
+      throw createError(400, "NOT_ENOUGH_PLAYERS", room.gameMode === "telephone"
+        ? "Telephone needs at least three players."
+        : "You need at least two players to start.");
     }
 
-    room.phase = room.gameMode === "chaos" ? "concepts" : "authoring";
+    room.phase = room.gameMode === "classic" ? "authoring" : "concepts";
     room.round = {
       conceptsByPlayerId: {},
       phaseId: randomUUID(),
@@ -297,8 +310,11 @@ export class InMemoryGameStore implements GameStore {
       throw createError(409, "STALE_CONCEPTS", "That idea round has already ended.");
     }
 
+    if (room.gameMode === "telephone" && round.conceptsByPlayerId[player.id]) {
+      return room;
+    }
     const ideas = distinctConcepts([...(round.conceptsByPlayerId[player.id] ?? []), ...concepts]);
-    if (ideas.length < MIN_CHAOS_ITEMS) {
+    if (ideas.length < MIN_CONCEPTS) {
       throw createError(400, "TOO_FEW_CONCEPTS", "Add at least 5 distinct ideas before marking ready.");
     }
     if (ideas.length > MAX_OPTIONS) {
@@ -309,12 +325,31 @@ export class InMemoryGameStore implements GameStore {
       return room;
     }
 
+    if (room.gameMode === "telephone") {
+      // Pass each intact list twice around a shuffled circle. Every player gets
+      // one turn per phase, and each list has three distinct contributors.
+      const ids = shuffle(room.players.map(candidate => candidate.id));
+      const lists = ids.map((itemWriterId, index) => ({
+        itemWriterId,
+        rankerId: ids[(index + 1) % ids.length],
+        titleWriterId: ids[(index + 2) % ids.length],
+        placements: round.conceptsByPlayerId[itemWriterId].map(() => null),
+        ranked: false,
+        title: "",
+        titled: false
+      }));
+      round.telephone = { lists: shuffle(lists), revealed: false };
+      room.phase = "ranking";
+      round.phaseId = randomUUID();
+      return room;
+    }
+
     const pool = distinctConcepts(Object.values(round.conceptsByPlayerId).flat());
 
     // Cycle through one shuffled pool so nobody gets the same item twice.
     shuffle(pool);
     const perPlayer = Math.floor(pool.length / room.players.length);
-    const count = Math.max(MIN_CHAOS_ITEMS, Math.min(MAX_CHAOS_ITEMS, perPlayer));
+    const count = Math.max(MIN_CONCEPTS, Math.min(MAX_CHAOS_ITEMS, perPlayer));
     for (const [index, candidate] of room.players.entries()) {
       const options = Array.from({ length: count }, (_, i) => pool[(index * count + i) % pool.length]);
       const tiers = DEFAULT_TIERS.slice(0, count);
@@ -328,6 +363,43 @@ export class InMemoryGameStore implements GameStore {
     room.phase = "authoring";
     round.phaseId = randomUUID();
     round.authoringDeadline = room.authoringSeconds ? Date.now() + room.authoringSeconds * 1000 : null;
+    return room;
+  }
+
+  saveTelephone(code: string, playerToken: string, input: TelephoneInput) {
+    const room = this.requireRoom(code);
+    const player = this.requirePlayer(room, playerToken);
+    const round = this.requireRound(room);
+    const { phaseId, draft, submit } = telephoneSchema.parse(input);
+    if (!round.telephone || round.phaseId !== phaseId || (room.phase !== "ranking" && room.phase !== "titling")) {
+      throw createError(409, "STALE_TELEPHONE", "That turn has ended.");
+    }
+
+    const { lists } = round.telephone;
+    const list = telephoneTurn(lists, room.phase, player.id);
+    if (room.phase === "ranking") {
+      if (list.ranked) return room;
+      if (!("placements" in draft) || draft.placements.length !== list.placements.length ||
+          (submit && draft.placements.includes(null))) {
+        throw createError(400, "INVALID_RANKING", "Rank every item before passing the list on.");
+      }
+      list.placements = draft.placements;
+      list.ranked = submit;
+      if (lists.every(entry => entry.ranked)) {
+        room.phase = "titling";
+        round.phaseId = randomUUID();
+      }
+    } else {
+      if (list.titled) return room;
+      if (!("title" in draft) || (submit && !draft.title)) {
+        throw createError(400, "INVALID_TITLE", "Write a title before submitting.");
+      }
+      list.title = draft.title;
+      list.titled = submit;
+      if (lists.every(entry => entry.titled)) {
+        room.phase = "review";
+      }
+    }
     return room;
   }
 
@@ -474,7 +546,7 @@ export class InMemoryGameStore implements GameStore {
     const player = this.requirePlayer(room, playerToken);
     const round = this.requireRound(room);
 
-    if (room.phase !== "review") {
+    if (room.phase !== "review" || round.telephone) {
       throw createError(400, "NOT_REVIEWING", "The room is not in review.");
     }
 
@@ -505,7 +577,7 @@ export class InMemoryGameStore implements GameStore {
     return room;
   }
 
-  advanceReview(code: string, playerToken: string) {
+  advanceReview(code: string, playerToken: string, reviewId?: string) {
     const room = this.requirePlayerRoom(code, playerToken);
     const player = this.requirePlayer(room, playerToken);
     const round = this.requireRound(room);
@@ -513,6 +585,22 @@ export class InMemoryGameStore implements GameStore {
     this.assertHost(room, player.id);
     if (room.phase !== "review") {
       throw createError(400, "NOT_REVIEWING", "The room is not in review.");
+    }
+
+    if (round.telephone) {
+      if (reviewId !== round.reviewId) {
+        throw createError(409, "STALE_REVIEW", "The reveal has already moved on.");
+      }
+      if (!round.telephone.revealed) {
+        round.telephone.revealed = true;
+      } else if (round.currentReviewIndex < round.telephone.lists.length - 1) {
+        round.currentReviewIndex += 1;
+        round.telephone.revealed = false;
+      } else {
+        throw createError(409, "REVIEW_COMPLETE", "All titles have been revealed.");
+      }
+      round.reviewId = randomUUID();
+      return room;
     }
 
     const currentAuthorId = round.reviewOrder[round.currentReviewIndex];
@@ -543,8 +631,11 @@ export class InMemoryGameStore implements GameStore {
     const room = this.requirePlayerRoom(code, playerToken);
     const player = this.requirePlayer(room, playerToken);
     this.assertHost(room, player.id);
-    if (room.phase !== "awards") {
-      throw createError(400, "NOT_FINISHED", "Play again is only available after awards.");
+    const round = room.round;
+    const telephoneFinished = room.phase === "review" && round?.telephone?.revealed &&
+      round.currentReviewIndex === round.telephone.lists.length - 1;
+    if (room.phase !== "awards" && !telephoneFinished) {
+      throw createError(400, "NOT_FINISHED", "Finish this round before playing again.");
     }
 
     room.players = room.players.filter((candidate) => candidate.connected);
@@ -782,6 +873,11 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
   const round = room.round;
   const playerSummaries = room.players.map((player) => {
     const selfSubmitted = Boolean(round?.authoredListsByPlayerId[player.id]);
+    let telephoneReady: boolean | undefined;
+    if (round?.telephone && (room.phase === "ranking" || room.phase === "titling")) {
+      const list = telephoneTurn(round.telephone.lists, room.phase, player.id);
+      telephoneReady = room.phase === "ranking" ? list.ranked : list.titled;
+    }
     let peerSubmittedCount = 0;
     let peerTotalCount = 0;
     if (round) {
@@ -805,6 +901,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
       isHost: player.isHost,
       connected: player.connected,
       ideasReady: Boolean(round?.conceptsByPlayerId[player.id]),
+      telephoneReady,
       selfSubmitted,
       peerSubmittedCount,
       peerTotalCount
@@ -820,7 +917,7 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
     authoringSeconds: room.authoringSeconds,
     secondsPerList: room.secondsPerList,
     timer: getPhaseTimer(room, playerId),
-    canStart: room.phase === "lobby" && currentPlayer.isHost && room.players.length >= 2,
+    canStart: room.phase === "lobby" && currentPlayer.isHost && room.players.length >= minimumPlayers(room.gameMode),
     canAdvanceReview: room.phase === "review" && currentPlayer.isHost,
     hostConnected: room.players.some((player) => player.id === room.hostPlayerId && player.connected),
     joinAllowed: canJoin(room)
@@ -850,8 +947,52 @@ function serializeSession(room: Room, playerId: string): SessionResponse {
         phaseId: round.phaseId,
         ready: playerId in submissions,
         readyCount: Object.keys(submissions).length,
-        poolSize: distinctConcepts(Object.values(submissions).flat()).length,
+        poolSize: room.gameMode === "telephone" ? 0 : distinctConcepts(Object.values(submissions).flat()).length,
         concepts: [...(submissions[playerId] ?? [])]
+      }
+    };
+  }
+
+  if (round.telephone) {
+    const { lists, revealed } = round.telephone;
+    const base = {
+      room: baseRoom,
+      currentPlayer: { id: currentPlayer.id, username: currentPlayer.username, isHost: currentPlayer.isHost },
+      players: playerSummaries
+    };
+    if (room.phase === "ranking" || room.phase === "titling") {
+      const list = telephoneTurn(lists, room.phase, playerId);
+      return {
+        ...base,
+        view: {
+          kind: room.phase,
+          phaseId: round.phaseId,
+          ready: room.phase === "ranking" ? list.ranked : list.titled,
+          readyCount: playerSummaries.filter(player => player.telephoneReady).length,
+          tiers: [...DEFAULT_TIERS],
+          options: [...round.conceptsByPlayerId[list.itemWriterId]],
+          placements: [...list.placements],
+          title: room.phase === "titling" ? list.title : ""
+        }
+      };
+    }
+
+    const list = lists[round.currentReviewIndex];
+    const name = (id: string) => room.players.find(player => player.id === id)!.username;
+    return {
+      ...base,
+      view: {
+        kind: "telephoneReview",
+        reviewId: round.reviewId,
+        reviewIndex: round.currentReviewIndex,
+        totalReviews: lists.length,
+        tiers: [...DEFAULT_TIERS],
+        options: [...round.conceptsByPlayerId[list.itemWriterId]],
+        placements: [...list.placements],
+        itemWriter: name(list.itemWriterId),
+        ranker: name(list.rankerId),
+        titleWriter: name(list.titleWriterId),
+        title: revealed ? list.title : null
       }
     };
   }

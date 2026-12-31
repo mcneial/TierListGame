@@ -1375,3 +1375,69 @@ button.option-chip {
 .ai-helper small { color: #ccc2b5; }
 .ai-guidance { display: flex; align-items: center; gap: 8px; }
 .ai-guidance input { accent-color: #ffda8a; width: 18px; height: 18px; }
+
+.telephone-panel {
+  width: min(100%, 920px);
+  justify-self: center;
+  overflow-wrap: anywhere;
+}
+
+.telephone-panel .panel-header {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.telephone-panel .board-panel {
+  background: none;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  overflow: visible;
+  border-radius: 0;
+}
+
+.telephone-credits {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 1fr;
+  align-items: center;
+  text-align: center;
+  margin: 0;
+  gap: 8px;
+}
+
+.telephone-credits dt {
+  color: #d4cdc0;
+  font-size: .85rem;
+}
+
+.telephone-credits dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.telephone-credits .ranker {
+  background: #ffbd5310;
+  border: 1px solid #ffbd5344;
+  border-radius: 16px;
+  padding: 10px 5px;
+}
+
+.telephone-credits .ranker dd {
+  font-size: clamp(1.2rem, 4vw, 1.7rem);
+  color: #ffda78;
+}
+
+.telephone-title {
+  text-align: center;
+  text-wrap: balance;
+  line-height: 1.2;
+  padding-block: 6px;
+}
+
+.telephone-title p {
+  font-size: 1.1rem;
+  font-style: italic;
+}

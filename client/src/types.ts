@@ -1,5 +1,5 @@
-export type GameMode = "classic" | "chaos";
-export type RoomPhase = "lobby" | "concepts" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
+export type GameMode = "classic" | "chaos" | "telephone";
+export type RoomPhase = "lobby" | "concepts" | "ranking" | "titling" | "authoring" | "peerAnswering" | "predictions" | "review" | "awards";
 
 export interface PlayerSummary {
   id: string;
@@ -7,6 +7,7 @@ export interface PlayerSummary {
   isHost: boolean;
   connected: boolean;
   ideasReady: boolean;
+  telephoneReady?: boolean;
   selfSubmitted: boolean;
   peerSubmittedCount: number;
   peerTotalCount: number;
@@ -149,6 +150,29 @@ export interface SessionResponse {
         readyCount: number;
         poolSize: number;
         ready: boolean;
+      }
+    | {
+        kind: "ranking" | "titling";
+        phaseId: string;
+        ready: boolean;
+        readyCount: number;
+        tiers: string[];
+        options: string[];
+        placements: Array<number | null>;
+        title: string;
+      }
+    | {
+        kind: "telephoneReview";
+        reviewId: string;
+        reviewIndex: number;
+        totalReviews: number;
+        tiers: string[];
+        options: string[];
+        placements: Array<number | null>;
+        itemWriter: string;
+        ranker: string;
+        titleWriter: string;
+        title: string | null;
       }
     | {
         kind: "authoring";

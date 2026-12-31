@@ -13,6 +13,8 @@ import {
   saveOwnDraft,
   savePeerAnswer,
   saveReviewAnswer,
+  saveTelephone,
+  type TelephoneDraft,
   startGame,
   submitConcepts,
   submitPrediction,
@@ -50,6 +52,10 @@ function formatPhaseLabel(phase: SessionResponse["room"]["phase"]) {
       return "Lobby";
     case "concepts":
       return "Idea pool";
+    case "ranking":
+      return "Blind ranking";
+    case "titling":
+      return "Title writing";
     case "authoring":
       return "Authoring";
     case "peerAnswering":
@@ -145,7 +151,8 @@ function TierBoardEditor({
   readOnly,
   title,
   selectedPlayerName,
-  eyebrowLabel
+  eyebrowLabel,
+  hideHeader
 }: {
   tiers: string[];
   options: string[];
@@ -155,6 +162,7 @@ function TierBoardEditor({
   title: string;
   selectedPlayerName?: string;
   eyebrowLabel?: string;
+  hideHeader?: boolean;
 }) {
   const [selectedOptionIndex, setSelectedOptionIndex] = useState<number | null>(null);
   const safePlacements = useMemo(() => ensurePlacementLength(placements, options.length), [placements, options.length]);
@@ -181,13 +189,15 @@ function TierBoardEditor({
 
   return (
     <section className="panel board-panel">
-      <div className="panel-header">
-        <div>
-          <p className="eyebrow">{eyebrowLabel ?? (selectedPlayerName ? `${selectedPlayerName}'s answer` : "Tier board")}</p>
-          {!selectedPlayerName && <h3>{title}</h3>}
+      {!hideHeader && (
+        <div className="panel-header">
+          <div>
+            <p className="eyebrow">{eyebrowLabel ?? (selectedPlayerName ? `${selectedPlayerName}'s answer` : "Tier board")}</p>
+            {!selectedPlayerName && <h3>{title}</h3>}
+          </div>
+          {!readOnly && <p className="hint">Pick an option below, then tap its tier.</p>}
         </div>
-        {!readOnly && <p className="hint">Pick an option below, then tap its tier.</p>}
-      </div>
+      )}
 
       <div className="tier-board">
         {tiers.map((tier, tierIndex) => (
@@ -285,6 +295,7 @@ function AppContent() {
   const [hostPassword, setHostPassword] = useState("");
   const [hostUsername, setHostUsername] = useState("");
   const [gameMode, setGameMode] = useState<GameMode>("classic");
+  const minimumPlayers = gameMode === "telephone" ? 3 : 2;
   const [hostPlayerCount, setHostPlayerCount] = useState(6);
   const [authoringSeconds, setAuthoringSeconds] = useState(0);
   const [secondsPerList, setSecondsPerList] = useState(0);
@@ -500,7 +511,7 @@ function AppContent() {
   const view = sessionData?.view;
   const canEditList = view?.kind === "authoring" && !view.submitted;
   const peerAuthorId = view?.kind === "peerAnswering" ? view.currentList?.authorId : null;
-  const reviewId = view?.kind === "review" ? view.reviewId : null;
+  const reviewId = view?.kind === "review" || view?.kind === "telephoneReview" ? view.reviewId : null;
 
   useAutosave(authoringDirtyRef, () => {
     if (!session || !canEditList) {
@@ -602,6 +613,12 @@ function AppContent() {
     setError(null);
   };
 
+  const confirmReplay = () => {
+    if (session && window.confirm("Start a new round with the currently connected players?")) {
+      void runRoomAction(() => playAgain(session), "round:advanced");
+    }
+  };
+
   const currentReviewAnswer =
     sessionData?.view.kind === "review"
       ? sessionData.view.answerOptions.find((answer) => answer.playerId === reviewPlayerId) ?? sessionData.view.answerOptions[0]
@@ -699,39 +716,50 @@ function AppContent() {
                   <span>Maximum players</span>
                   <input
                     type="number"
-                    min={2}
+                    min={minimumPlayers}
                     max={MAX_ROOM_PLAYERS}
                     value={hostPlayerCount}
-                    onChange={(event) => setHostPlayerCount(clamp(Number(event.target.value) || 2, 2, MAX_ROOM_PLAYERS))}
+                    onChange={(event) => setHostPlayerCount(clamp(Number(event.target.value), minimumPlayers, MAX_ROOM_PLAYERS))}
                   />
                 </label>
                 <label className="field">
                   <span>Game mode</span>
-                  <select value={gameMode} onChange={event => setGameMode(event.target.value === "chaos" ? "chaos" : "classic")}>
+                  <select value={gameMode} onChange={event => {
+                    const mode = event.target.value as GameMode;
+                    setGameMode(mode);
+                    if (mode === "telephone") setHostPlayerCount(count => Math.max(count, 3));
+                  }}>
                     <option value="classic">Classic</option>
                     <option value="chaos">Chaos Mode</option>
+                    <option value="telephone">Telephone</option>
                   </select>
                   <small>
-                    {gameMode === "chaos"
-                      ? "Everyone contributes at least 5 distinct ideas, then gets 5–10 random items to name and rank. The creation timer starts after the draw."
-                      : "Each player writes and ranks their own list."}
+                    {gameMode === "telephone"
+                      ? "3+ players. Write the items, rank someone else’s list blind, then give a third list a funny title."
+                      : gameMode === "chaos"
+                        ? "Everyone contributes at least 5 distinct ideas, then gets 5–10 random items to name and rank. The creation timer starts after the draw."
+                        : "Each player writes and ranks their own list."}
                   </small>
                 </label>
-                <div className="timer-settings">
-                  <TimerSetting label="Creation timer" seconds={authoringSeconds} onChange={setAuthoringSeconds} />
-                  <TimerSetting label="Answer timer per list" seconds={secondsPerList} onChange={setSecondsPerList} />
-                </div>
-                <small>Each player gets a fresh countdown for each list they answer. At zero, play continues until everyone submits or the host ends the phase.</small>
-                <label className="field">
-                  <span>Guesses per other player’s list</span>
-                  <select value={predictionsPerList} onChange={(event) => setPredictionsPerList(Number(event.target.value))}>
-                    <option value={0}>Off</option>
-                    {[1, 2, 3, 4, 5].map(count => (
-                      <option key={count} value={count}>{count} {count === 1 ? "guess" : "guesses"} per list</option>
-                    ))}
-                  </select>
-                  <small>Each guess covers one item. Short lists may reduce the count for everyone.</small>
-                </label>
+                {gameMode !== "telephone" && (
+                  <>
+                    <div className="timer-settings">
+                      <TimerSetting label="Creation timer" seconds={authoringSeconds} onChange={setAuthoringSeconds} />
+                      <TimerSetting label="Answer timer per list" seconds={secondsPerList} onChange={setSecondsPerList} />
+                    </div>
+                    <small>Each player gets a fresh countdown for each list they answer. At zero, play continues until everyone submits or the host ends the phase.</small>
+                    <label className="field">
+                      <span>Guesses per other player’s list</span>
+                      <select value={predictionsPerList} onChange={(event) => setPredictionsPerList(Number(event.target.value))}>
+                        <option value={0}>Off</option>
+                        {[1, 2, 3, 4, 5].map(count => (
+                          <option key={count} value={count}>{count} {count === 1 ? "guess" : "guesses"} per list</option>
+                        ))}
+                      </select>
+                      <small>Each guess covers one item. Short lists may reduce the count for everyone.</small>
+                    </label>
+                  </>
+                )}
                 <div className="row-actions">
                   <button type="button" className="ghost-button" onClick={() => setMode("hostPassword")}>
                     Back
@@ -783,6 +811,7 @@ function AppContent() {
 
   const phaseTimer = sessionData.room.timer;
   const chaos = sessionData.room.gameMode === "chaos";
+  const telephone = sessionData.room.gameMode === "telephone";
   const tierEditor = canEditList && (
     <div className="subpanel">
       <div className="subpanel-header">
@@ -852,7 +881,7 @@ function AppContent() {
         </div>
         <div className="topbar-actions room-topbar-actions">
           <div className="room-status-pills">
-            <span className="pill">{formatPhaseLabel(sessionData.room.phase)}</span>
+            <span className="pill">{telephone && view?.kind === "concepts" ? "Write items" : formatPhaseLabel(sessionData.room.phase)}</span>
             {sessionData.view.kind !== "lobby" && <span className="pill room-code-pill">Room {sessionData.room.code}</span>}
           </div>
           <button type="button" className="ghost-button" onClick={signOut}>
@@ -874,16 +903,25 @@ function AppContent() {
               <p>Everyone adds at least 5 distinct ideas to a shared pool. You’ll get 5–10 random items to turn into a tier list.</p>
             </div>
           )}
-          <p className="hint">
-            {sessionData.room.predictionsPerList === 0
-              ? "Predictions are off for this room."
-              : sessionData.players.length === 1
-                ? `Predictions are on. Each player gets up to ${sessionData.room.predictionsPerList} per other player's list.`
-                : `Guesses per player with this group: up to ${sessionData.room.predictionsPerList * (sessionData.players.length - 1)}.`}
-          </p>
-          <p className="hint">
-            Creation: {durationLabel(sessionData.room.authoringSeconds)} · Each peer list: {durationLabel(sessionData.room.secondsPerList)}
-          </p>
+          {telephone ? (
+            <div className="chaos-info">
+              <h3>Telephone · 3+ players</h3>
+              <p>Write at least 5 items. Someone else ranks them blind, then a third player writes the title. Everyone gets a turn at each role.</p>
+            </div>
+          ) : (
+            <>
+              <p className="hint">
+                {sessionData.room.predictionsPerList === 0
+                  ? "Predictions are off for this room."
+                  : sessionData.players.length === 1
+                    ? `Predictions are on. Each player gets up to ${sessionData.room.predictionsPerList} per other player's list.`
+                    : `Guesses per player with this group: up to ${sessionData.room.predictionsPerList * (sessionData.players.length - 1)}.`}
+              </p>
+              <p className="hint">
+                Creation: {durationLabel(sessionData.room.authoringSeconds)} · Each peer list: {durationLabel(sessionData.room.secondsPerList)}
+              </p>
+            </>
+          )}
           {sessionData.room.canStart ? (
             <button
               type="button"
@@ -894,7 +932,9 @@ function AppContent() {
               Start Game
             </button>
           ) : (
-            <p>{sessionData.players.length < 2 ? "Invite one more player to start." : "Waiting for the host to start."}</p>
+            <p>{telephone && sessionData.players.length < 3
+              ? "Telephone needs at least 3 players."
+              : sessionData.players.length < 2 ? "Invite one more player to start." : "Waiting for the host to start."}</p>
           )}
         </section>
       )}
@@ -914,7 +954,10 @@ function AppContent() {
               </div>
               {!player.connected && <p>Offline</p>}
               {sessionData.view.kind === "concepts" && <p>{player.ideasReady ? "Ready" : "Adding ideas"}</p>}
-              {sessionData.view.kind !== "lobby" && sessionData.view.kind !== "concepts" && (
+              {player.telephoneReady !== undefined && (
+                <p>{player.telephoneReady ? "Ready" : view?.kind === "ranking" ? "Ranking" : "Writing a title"}</p>
+              )}
+              {!telephone && sessionData.view.kind !== "lobby" && sessionData.view.kind !== "concepts" && (
                 <div className="player-card-stats">
                   <p>Own list: {player.selfSubmitted ? "Submitted" : "Not submitted"}</p>
                   <p>Peer answers: {player.peerSubmittedCount}/{player.peerTotalCount}</p>
@@ -927,6 +970,7 @@ function AppContent() {
 
       {sessionData.view.kind === "concepts" && (
         <ConceptRound
+          telephone={telephone}
           key={sessionData.view.phaseId}
           aiSession={sessionData.aiEnabled ? session : undefined}
           view={sessionData.view}
@@ -936,6 +980,28 @@ function AppContent() {
             () => submitConcepts(session, phaseId, concepts),
             "concepts:submitted"
           )}
+        />
+      )}
+
+      {(view?.kind === "ranking" || view?.kind === "titling") && (
+        <TelephoneTurn
+          key={view.phaseId}
+          view={view}
+          playerCount={sessionData.players.length}
+          busy={actionBusy}
+          onSave={draft => saveTelephone(session, view.phaseId, draft, false)}
+          onError={setError}
+          onSubmit={draft => runRoomAction(() => saveTelephone(session, view.phaseId, draft, true), "telephone:submitted")}
+        />
+      )}
+
+      {view?.kind === "telephoneReview" && (
+        <TelephoneReview
+          view={view}
+          host={sessionData.room.canAdvanceReview}
+          busy={actionBusy}
+          onAdvance={() => runRoomAction(() => advanceReview(session, view.reviewId), "review:advanced")}
+          onReplay={confirmReplay}
         />
       )}
 
@@ -1329,11 +1395,7 @@ function AppContent() {
               <button
                 type="button"
                 className="primary-button"
-                onClick={() => {
-                  if (window.confirm("Start a new round with the currently connected players?")) {
-                    void runRoomAction(() => playAgain(session), "round:advanced");
-                  }
-                }}
+                onClick={confirmReplay}
                 disabled={actionBusy}
               >
                 Play Again
@@ -1374,6 +1436,126 @@ function AppContent() {
   );
 }
 
+function TelephoneTurn({ view, playerCount, busy, onSave, onError, onSubmit }: {
+  view: Extract<SessionResponse["view"], { kind: "ranking" | "titling" }>;
+  playerCount: number;
+  busy: boolean;
+  onSave: (draft: TelephoneDraft) => Promise<unknown>;
+  onError: (message: string) => void;
+  onSubmit: (draft: TelephoneDraft) => void;
+}) {
+  // The parent keys this component by phase so room updates preserve local edits.
+  const dirty = useRef<symbol | null>(null);
+  const [placements, setPlacements] = useState(view.placements);
+  const [title, setTitle] = useState(view.title);
+  const ranking = view.kind === "ranking";
+  const draft = ranking ? { placements } : { title };
+  const remaining = placements.filter(tier => tier === null).length;
+  useAutosave(dirty, () => {
+    if (!view.ready && !busy) return onSave(draft);
+  }, onError, [placements, title, view.ready, busy]);
+
+  return (
+    <section className="panel stack telephone-panel">
+      <div className="panel-header">
+        <p className="eyebrow">Telephone · {ranking ? 2 : 3} of 3</p>
+        <span className="pill">{view.readyCount} / {playerCount} ready</span>
+      </div>
+      {view.ready ? (
+        <>
+          <h2>{ranking ? "Rankings locked in" : "Title locked in"}</h2>
+          <p>{ranking
+            ? "Someone else gets to name your rankings. Once everyone is ready, you’ll get a different list to title."
+            : "When everyone’s ready, we’ll reveal the lists one at a time."}</p>
+        </>
+      ) : (
+        <>
+          <div>
+            <h2>{ranking ? "Rank these blind" : "Write the punchline"}</h2>
+            <p>{ranking
+              ? "Go with your gut. Someone else will decide what you were ranking."
+              : "These rankings are locked. Give them a title the ranker won’t see coming."}</p>
+          </div>
+          <TierBoardEditor
+            title=""
+            hideHeader
+            tiers={view.tiers}
+            options={view.options}
+            placements={placements}
+            readOnly={!ranking || busy}
+            onChange={next => {
+              dirty.current = Symbol();
+              setPlacements(next);
+            }}
+          />
+          {ranking ? (
+            <p className="hint" role="status">{remaining
+              ? remaining + " left to rank. Pick an item, then tap its tier."
+              : "Everything’s ranked. Pass it on when you’re ready."}</p>
+          ) : (
+            <label className="field">
+              <span>Tier list title</span>
+              <input
+                value={title}
+                maxLength={80}
+                disabled={busy}
+                placeholder="Things I’d bring to a first date"
+                onChange={event => {
+                  dirty.current = Symbol();
+                  setTitle(event.target.value);
+                }}
+              />
+            </label>
+          )}
+          <button type="button" className="primary-button"
+            disabled={busy || (ranking ? remaining > 0 : !title.trim())}
+            onClick={() => onSubmit(draft)}>
+            {ranking ? "Pass my rankings" : "Submit title"}
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+function TelephoneReview({ view, host, busy, onAdvance, onReplay }: {
+  view: Extract<SessionResponse["view"], { kind: "telephoneReview" }>;
+  host: boolean;
+  busy: boolean;
+  onAdvance: () => void;
+  onReplay: () => void;
+}) {
+  const revealed = view.title !== null;
+  const finished = revealed && view.reviewIndex + 1 === view.totalReviews;
+  return (
+    <section className="panel stack telephone-panel">
+      <div className="panel-header">
+        <p className="eyebrow">Telephone · Review</p>
+        <span className="pill">List {view.reviewIndex + 1} of {view.totalReviews}</span>
+      </div>
+      <dl className="telephone-credits">
+        <div><dt>Items by</dt><dd>{view.itemWriter}</dd></div>
+        <div className="ranker"><dt>Ranked by</dt><dd>{view.ranker}</dd></div>
+        <div><dt>Title by</dt><dd>{view.titleWriter}</dd></div>
+      </dl>
+      <div className="telephone-title" aria-live="polite">
+        {revealed ? <h2>{view.title}</h2> : <p>What did {view.ranker} think they were ranking?</p>}
+      </div>
+      <TierBoardEditor title="" hideHeader readOnly tiers={view.tiers} options={view.options} placements={view.placements} />
+      {host ? (
+        <button type="button" className="primary-button" disabled={busy}
+          onClick={finished ? onReplay : onAdvance}>
+          {finished ? "Play Again" : revealed ? "Next Tier List" : "Reveal title"}
+        </button>
+      ) : (
+        <p className="hint">{finished ? "All titles revealed!" : revealed
+          ? "Waiting for the host to show the next list."
+          : "The host will reveal the title."}</p>
+      )}
+    </section>
+  );
+}
+
 function durationLabel(seconds: number) {
   if (!seconds) {
     return "Off";
@@ -1381,7 +1563,8 @@ function durationLabel(seconds: number) {
   return seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} sec`;
 }
 
-function ConceptRound({ aiSession, view, playerCount, busy, onReady }: {
+function ConceptRound({ aiSession, telephone, view, playerCount, busy, onReady }: {
+  telephone: boolean;
   aiSession?: StoredSession;
   view: Extract<SessionResponse["view"], { kind: "concepts" }>;
   playerCount: number;
@@ -1403,19 +1586,27 @@ function ConceptRound({ aiSession, view, playerCount, busy, onReady }: {
   return (
     <section className="panel stack chaos-panel">
       <div className="panel-header">
-        <p className="eyebrow">Chaos Mode</p>
+        <p className="eyebrow">{telephone ? "Telephone · 1 of 3" : "Chaos Mode"}</p>
         <span className="pill">{view.readyCount} / {playerCount} ready</span>
       </div>
-      <h2>{waiting ? "You’re ready." : "Fill the idea pool"}</h2>
-      <p>{waiting
-        ? "Your draw will appear here as soon as everyone is ready."
-        : "Add as many funny or interesting ideas as you can think of. Anything goes."}</p>
-      <div className="chaos-info" role="status">
-        <strong>{view.poolSize} distinct {view.poolSize === 1 ? "idea" : "ideas"} in the pool</strong>
-        <p>{remaining
-          ? `Add ${remaining} more distinct ${remaining === 1 ? "idea" : "ideas"} to mark yourself ready.`
-          : "When everyone is ready, you’ll each get 5–10 random items to name and rank."}</p>
-      </div>
+      <h2>{waiting ? "You’re ready." : telephone ? "Write the items" : "Fill the idea pool"}</h2>
+      {telephone ? (
+        <p>{waiting
+          ? "Once everyone is ready, you’ll get someone else’s items to rank."
+          : "Write at least 5 distinct items. Your list stays together. Leave the title to someone else."}</p>
+      ) : (
+        <>
+          <p>{waiting
+            ? "Your draw will appear here as soon as everyone is ready."
+            : "Add as many funny or interesting ideas as you can think of. Anything goes."}</p>
+          <div className="chaos-info" role="status">
+            <strong>{view.poolSize} distinct {view.poolSize === 1 ? "idea" : "ideas"} in the pool</strong>
+            <p>{remaining
+              ? `Add ${remaining} more distinct ${remaining === 1 ? "idea" : "ideas"} to mark yourself ready.`
+              : "When everyone is ready, you’ll each get 5–10 random items to name and rank."}</p>
+          </div>
+        </>
+      )}
       {!waiting && (
         <>
           <label className="field">
@@ -1442,7 +1633,7 @@ function ConceptRound({ aiSession, view, playerCount, busy, onReady }: {
             disabled={busy || tooLong || tooMany || remaining > 0}
             onClick={() => onReady(view.phaseId, ideas)}
           >
-            Submit ideas and mark ready
+            {telephone ? "Pass my list" : "Submit ideas and mark ready"}
           </button>
         </>
       )}

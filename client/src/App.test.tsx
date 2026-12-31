@@ -210,3 +210,40 @@ test("coalesces room updates and ignores a session read that predates a private 
   });
   expect(screen.getByText(/1.*2.*submitted/)).toBeInTheDocument();
 });
+
+test("Telephone shows a locked board, credits all three players and reveals the title on the host’s cue", async () => {
+  saveStoredSession(session);
+  const room = { ...snapshot.room, phase: "titling", gameMode: "telephone", canAdvanceReview: false };
+  const board = { tiers: ["S", "A", "B", "C", "D", "F"], options: ["Soap", "Fog", "Clock", "Pies", "Dogs"], placements: [0, 1, 2, 3, 4] };
+  const turn = { ...board, kind: "titling", phaseId: "turn", title: "", ready: false, readyCount: 0 };
+  const review = {
+    ...board, kind: "telephoneReview", reviewIndex: 0, totalReviews: 3, reviewId: "hidden",
+    itemWriter: "Alex", ranker: "Maya", titleWriter: "Host", title: null
+  };
+  const reviewRoom = { ...room, phase: "review", canAdvanceReview: true };
+  const title = "Things I would take to the moon";
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...snapshot, room, view: turn }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ...snapshot, room: reviewRoom, view: review }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ...snapshot, room: reviewRoom, view: { ...review, reviewId: "shown", title } }));
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  const input = await screen.findByLabelText("Tier list title");
+  expect(screen.getByText("1. Soap")).toBeInTheDocument();
+  expect(screen.queryByText("All options")).not.toBeInTheDocument();
+  expect(screen.getByText("Submit title")).toBeDisabled();
+  fireEvent.change(input, { target: { value: title } });
+  fireEvent.click(screen.getByText("Submit title"));
+  const reveal = await screen.findByRole("button", { name: "Reveal title" });
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ phaseId: "turn", draft: { title }, submit: true });
+  expect(screen.queryByText(title)).not.toBeInTheDocument();
+  expect(screen.getByText("Items by").nextElementSibling).toHaveTextContent("Alex");
+  expect(screen.getByText("Ranked by").nextElementSibling).toHaveTextContent("Maya");
+  expect(screen.getByText("Title by").nextElementSibling).toHaveTextContent("Host");
+  fireEvent.click(reveal);
+  expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  expect(JSON.parse(request.mock.calls[3][1].body)).toEqual({ reviewId: "hidden" });
+  expect(screen.getByText("Next Tier List")).toBeEnabled();
+});
